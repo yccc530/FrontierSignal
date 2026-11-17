@@ -2,9 +2,11 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
-from .models import Article, Repository, StarSnapshot
+from .github_catalog import FIXED_REPOSITORIES
+from .models import Article, Repository, RepositoryTracking, StarSnapshot
+from .repository_tracking import sampling_tier, tracking_name_expression
 
 
 def parse_time(value: str | datetime | None) -> datetime | None:
@@ -18,19 +20,35 @@ def parse_time(value: str | datetime | None) -> datetime | None:
     return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
 
-async def tracking_targets(session, limit: int) -> list[dict]:
+async def tracking_targets(session, limit: int, *, exclude_fixed=False) -> list[dict]:
+    if limit <= 0:
+        return []
     at = datetime.now(UTC)
     rows = (
         await session.scalars(
             select(Repository)
             .join(Article, Article.id == Repository.article_id)
+            .outerjoin(
+                RepositoryTracking, RepositoryTracking.full_name == tracking_name_expression()
+            )
             .where(
                 Repository.tracked.is_(True),
                 Repository.archived.is_(False),
                 Article.status != "filtered",
+                tracking_name_expression().not_in(
+                    [name.casefold() for name, _, _ in FIXED_REPOSITORIES]
+                )
+                if exclude_fixed
+                else True,
+                or_(
+                    RepositoryTracking.next_attempt_at.is_(None),
+                    RepositoryTracking.next_attempt_at <= at,
+                ),
             )
             .order_by(
-                Repository.last_tracked_at.asc().nulls_first(),
+                func.coalesce(RepositoryTracking.last_attempt_at, Repository.last_tracked_at)
+                .asc()
+                .nulls_first(),
                 Repository.observed_at,
                 Repository.id,
             )
@@ -38,27 +56,17 @@ async def tracking_targets(session, limit: int) -> list[dict]:
         )
     ).all()
 
-    def active(row):
-        if row.created_at and at - timedelta(days=90) <= row.created_at <= at:
-            return True
-        history = row.star_history or {}
-        return (
-            sum(
-                day["stars"]
-                for day in history.get("days", [])
-                if (at - timedelta(days=2)).date().isoformat()
-                <= day["date"]
-                <= at.date().isoformat()
-            )
-            >= 50
-        )
-
     # Reserve most sampling slots for young/active projects, with an overdue lane for old ones.
-    focus = [row for row in rows if active(row)]
+    focus = [row for row in rows if sampling_tier(row, at) == "watch"]
     chosen = focus[: max(1, limit * 7 // 10)]
     chosen_ids = {row.id for row in chosen}
+    chosen += [row for row in rows if sampling_tier(row, at) == "library"][: limit - len(chosen)]
+    chosen_ids = {row.id for row in chosen}
     chosen += [row for row in rows if row.id not in chosen_ids][: limit - len(chosen)]
-    return [{"id": row.id, "full_name": row.full_name} for row in chosen]
+    return [
+        {"id": row.id, "full_name": row.full_name, "sampling_tier": sampling_tier(row, at)}
+        for row in chosen
+    ]
 
 
 async def store_repository(session, article: Article, observation: dict):

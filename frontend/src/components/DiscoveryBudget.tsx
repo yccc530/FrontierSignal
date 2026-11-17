@@ -55,11 +55,13 @@ export default function DiscoveryBudget({
 }) {
   const query = useQuery({
     queryKey: ["discovery-budget"],
-    queryFn: () => api<Budget & { max_requests: number }>("/discovery/budget"),
+    queryFn: ({ signal }) =>
+      api<Budget & { max_requests: number }>("/discovery/budget", { signal }),
   });
   const catalog = useQuery({
     queryKey: ["github-catalog"],
-    queryFn: () => api<Catalog>("/discovery/github-catalog"),
+    queryFn: ({ signal }) =>
+      api<Catalog>("/discovery/github-catalog", { signal }),
   });
   const [form, setForm] = useState<Budget | null>(null);
   const save = useAction("PATCH");

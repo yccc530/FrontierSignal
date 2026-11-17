@@ -4,11 +4,27 @@ import { XIcon } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
+import { focusBack, useReducedMotion } from "@/lib/interaction";
 
+const DialogOpen = React.createContext(false);
 function Dialog({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
+  const [internal, setInternal] = React.useState(props.defaultOpen || false);
+  const open = props.open ?? internal;
+  return (
+    <DialogOpen.Provider value={open}>
+      <DialogPrimitive.Root
+        data-slot="dialog"
+        {...props}
+        open={open}
+        onOpenChange={(value) => {
+          setInternal(value);
+          props.onOpenChange?.(value);
+        }}
+      />
+    </DialogOpen.Provider>
+  );
 }
 
 function DialogTrigger({
@@ -36,10 +52,7 @@ function DialogOverlay({
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
-      className={cn(
-        "fixed inset-0 z-50 bg-black/50 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
-        className,
-      )}
+      className={cn("modal-overlay", className)}
       {...props}
     />
   );
@@ -49,26 +62,61 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  variant = "dialog",
+  onOpenAutoFocus,
+  onCloseAutoFocus,
+  onEscapeKeyDown,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
+  variant?: "dialog" | "reader" | "command";
 }) {
+  const reduce = useReducedMotion();
+  const open = React.useContext(DialogOpen);
+  const opener = React.useRef<HTMLElement | null>(null);
+  // Radix Presence can retain an exiting node when a media change removes its
+  // animation name. Remount only the closed boundary to finish that cleanup.
   return (
     <DialogPortal data-slot="dialog-portal">
-      <DialogOverlay />
+      <DialogOverlay key={reduce && !open ? "closed-static" : "overlay"} />
       <DialogPrimitive.Content
+        key={reduce && !open ? "closed-static" : "surface"}
         data-slot="dialog-content"
+        inert={!open}
         className={cn(
-          "fixed top-[50%] left-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
+          `modal-surface ${variant === "reader" ? "reader-sheet" : variant === "command" ? "command-dialog" : "dialog-surface"}`,
           className,
         )}
+        onOpenAutoFocus={(event) => {
+          opener.current =
+            document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : null;
+          onOpenAutoFocus?.(event);
+        }}
+        onCloseAutoFocus={(event) => {
+          if (onCloseAutoFocus) onCloseAutoFocus(event);
+          else {
+            event.preventDefault();
+            focusBack(opener.current);
+          }
+        }}
+        onEscapeKeyDown={(event) => {
+          if (
+            event.isComposing ||
+            event.keyCode === 229 ||
+            document.activeElement?.getAttribute("data-composing") === "true"
+          )
+            event.preventDefault();
+          else onEscapeKeyDown?.(event);
+        }}
         {...props}
       >
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+            className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
           >
             <XIcon />
             <span className="sr-only">关闭</span>

@@ -7,7 +7,12 @@ from sqlalchemy import select, text, update
 
 from .analysis import AnalysisPipeline
 from .backfill import BackfillRequest, backfill_pages, backfill_plan
-from .chinese_summaries import has_chinese_summary, load_summary_policy
+from .chinese_summaries import (
+    load_summary_policy,
+    requeue_summaries,
+    summary_due,
+    summary_eligible,
+)
 from .collectors import COLLECTORS
 from .collectors.github_discovery import GitHubDiscoveryCollector
 from .collectors.huggingface import HuggingFaceCollector
@@ -15,10 +20,11 @@ from .config import Settings
 from .db import Database
 from .discovery_budget import load_discovery_budget
 from .discovery_state import record_outcome
-from .models import AnalysisAttempt, Article, Source, TaskRun, now
+from .models import AnalysisAttempt, Article, Source, TaskRun, WorkbenchState, now
 from .network import Fetcher
 from .observability import record_runtime_sample
 from .projects import tracking_targets
+from .repository_tracking import cooling_repositories, record_tracking_outcome
 from .similarity import link_related
 from .storage import ingest
 
@@ -33,6 +39,8 @@ class TaskManager:
         self.scheduler = AsyncIOScheduler(timezone="UTC")
         self.owner = None
         self.owner_check_lock = asyncio.Lock()
+        self.cooldown_lock = asyncio.Lock()
+        self.repository_tracking_lock = asyncio.Lock()
         self.owner_error = None
         self.closing = False
         self.analysis_running = False
@@ -51,6 +59,9 @@ class TaskManager:
                     "Another FrontierSignal worker owns this database. Use one worker."
                 )
         async with self.db.sessions() as session:
+            cooldowns = await session.get(WorkbenchState, "github-cooldowns")
+            if cooldowns:
+                self.fetcher.restore_github_cooldowns(cooldowns.value.get("items", []))
             await session.execute(
                 update(Source).where(Source.kind.in_(["x", "reddit"])).values(enabled=False)
             )
@@ -69,6 +80,15 @@ class TaskManager:
                     status="interrupted",
                     finished_at=now(),
                     error="Application stopped before completion",
+                )
+            )
+            await session.execute(
+                update(Article)
+                .where(Article.analysis_in_progress.is_(True))
+                .values(
+                    analysis_in_progress=False,
+                    analysis_error="Application interrupted analysis",
+                    retry_at=now(),
                 )
             )
             await session.execute(
@@ -296,8 +316,12 @@ class TaskManager:
                             title: (metrics or {}).get("resource", {}) for title, metrics in cached
                         }
                         collector.targets = await tracking_targets(
-                            session, self.settings.github_track_per_run
+                            session,
+                            self.settings.github_track_per_run,
+                            exclude_fixed=self.settings.github_fixed_per_run > 0,
                         )
+                        collector.cooling_names = await cooling_repositories(session)
+                        collector.on_tracking_outcome = self._record_repository_tracking
                     collection = await collector.collect(source)
                     run.filtered = collection.filtered
                     errors = list(collection.errors)
@@ -359,6 +383,26 @@ class TaskManager:
             if isinstance(exc, FetchError):
                 message = str(exc)
             await self._fail(run_id, source_id, "failed", message[:500])
+        finally:
+            await self._save_github_cooldowns()
+
+    async def _save_github_cooldowns(self):
+        if not hasattr(self.fetcher, "github_cooldown_state"):
+            return
+        async with self.cooldown_lock, self.db.sessions() as session:
+            value = {"items": self.fetcher.github_cooldown_state()}
+            row = await session.get(WorkbenchState, "github-cooldowns")
+            if row:
+                row.value = value
+            elif value["items"]:
+                session.add(WorkbenchState(id="github-cooldowns", value=value))
+            await session.commit()
+
+    async def _record_repository_tracking(self, outcome):
+        async with self.repository_tracking_lock, self.db.sessions() as session:
+            await record_tracking_outcome(session, outcome)
+            await session.commit()
+        await self._save_github_cooldowns()
 
     async def _fail(self, run_id, source_id, status, message):
         async with self.db.sessions() as session:
@@ -390,16 +434,20 @@ class TaskManager:
                     if not article:
                         raise LookupError("Article not found")
                     policy = await load_summary_policy(session)
-                    if has_chinese_summary(article) or (
-                        article.status in {"analyzed", "filtered"} and not policy.all_content
-                    ):
-                        raise ValueError("该内容已完成处理，不重复调用模型")
-                    article.retry_at, article.analysis_attempts = None, 0
-                    article.metrics = {
-                        key: value
-                        for key, value in article.metrics.items()
-                        if key != "analysis_deferred_hash"
-                    }
+                    allowed = await session.scalar(
+                        select(Article.id).where(
+                            Article.id == article_id,
+                            summary_eligible(policy),
+                            summary_due(),
+                        )
+                    )
+                    if not allowed:
+                        raise ValueError(
+                            "该内容已完成、处理中、暂缓、未到重试时间或不在当前摘要范围内"
+                        )
+                    if article.analysis_attempts >= article.analysis_retry_limit:
+                        if not await requeue_summaries(session, policy, 1, article_id):
+                            raise ValueError("该内容的重试状态已变化，请刷新后重试")
                 run = TaskRun(kind="analyze")
                 session.add(run)
                 await session.commit()
@@ -443,6 +491,15 @@ class TaskManager:
                 run.status = "interrupted" if isinstance(exc, asyncio.CancelledError) else "failed"
                 run.error, run.finished_at = f"Analysis stopped ({type(exc).__name__})", now()
                 run.failed += 1
+                await session.execute(
+                    update(Article)
+                    .where(Article.id.in_(ids), Article.analysis_in_progress.is_(True))
+                    .values(
+                        analysis_in_progress=False,
+                        analysis_error=run.error,
+                        retry_at=now() + timedelta(minutes=2),
+                    )
+                )
                 await session.execute(
                     update(Article)
                     .where(Article.id.in_(ids), Article.status == "processing")

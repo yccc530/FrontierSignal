@@ -54,6 +54,8 @@ async def ingest(session: AsyncSession, source: Source, item: RawItem) -> tuple[
         article.tags = article.is_ai_related = article.evidence = None
         article.analysis_hash = article.analysis_error = article.retry_at = None
         article.analysis_attempts = 0
+        article.analysis_retry_limit = 3
+        article.analysis_in_progress = False
         article.updated_at, article.status = now(), "pending"
         outcome = "updated"
     else:

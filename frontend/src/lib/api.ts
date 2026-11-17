@@ -46,6 +46,13 @@ export type Article = {
   technical_eligible: boolean;
 };
 export type ArticleDetail = Article & {
+  reading_revision?: string;
+  summary_processing?: {
+    can_retry: boolean;
+    rounds: number;
+    round_limit: number;
+    next_attempt_at: string | null;
+  };
   raw_versions: number;
   related: {
     id: string;
@@ -60,10 +67,70 @@ export type ArticleDetail = Article & {
     status: string;
     model: string;
     error: string | null;
+    error_code?: string | null;
+    http_status?: number | null;
+    retryable?: boolean | null;
+    validation_errors?: { field: string; code: string }[] | null;
     created_at: string;
     input_tokens: number | null;
     output_tokens: number | null;
   }[];
+};
+export type ArticleFlags = Pick<Article, "id" | "is_read" | "is_favorite">;
+export type ArticleState = ArticleFlags & {
+  reading_revision: string;
+  status: string;
+  analysis_error: string | null;
+  summary_processing: NonNullable<ArticleDetail["summary_processing"]>;
+};
+export type ArticleList = Pick<
+  Article,
+  | "id"
+  | "source_id"
+  | "title"
+  | "title_zh"
+  | "summary_zh"
+  | "original_url"
+  | "author"
+  | "published_at"
+  | "source_updated_at"
+  | "collected_at"
+  | "status"
+  | "analysis_error"
+  | "is_read"
+  | "is_favorite"
+  | "category"
+  | "score"
+  | "technical_topics"
+> & {
+  source: Pick<Source, "id" | "name" | "kind" | "trust">;
+  metrics: Omit<
+    ArticleMetrics,
+    "model" | "resource" | "research" | "references"
+  > & {
+    model?: Pick<
+      ModelInfo,
+      | "id"
+      | "publisher"
+      | "release_status"
+      | "task"
+      | "task_label"
+      | "access"
+      | "hub_updated_at"
+      | "hub_created_at"
+      | "card_url"
+      | "weights_url"
+      | "code_url"
+      | "paper_url"
+    >;
+    resource?: Pick<
+      NonNullable<ArticleMetrics["resource"]>,
+      "type" | "label" | "vibe_status"
+    >;
+  };
+};
+export type ArticleListPage = Omit<ArticlePage, "items"> & {
+  items: ArticleList[];
 };
 export type Category = { id: string; label: string; description: string };
 export type Stats = {
@@ -98,6 +165,7 @@ export type SummaryCoverage = {
   processing: number;
   retrying: number;
   failed: number;
+  requeueable?: number;
   deferred: number;
   excluded: number;
   last_success_at: string | null;
@@ -349,6 +417,17 @@ export type StarGrowth = {
   window_hours: number | null;
   reason: string;
 };
+export type RepositoryTracking = {
+  full_name: string;
+  sampling_tier: "watch" | "library" | "disabled";
+  last_attempt_at: string | null;
+  last_success_at: string | null;
+  next_attempt_at: string;
+  consecutive_failures: number;
+  error_code: string | null;
+  http_status: number | null;
+  error_stage: string | null;
+};
 export type Project = {
   id: string;
   article_id: string;
@@ -398,6 +477,8 @@ export type Project = {
     published_at: string | null;
   } | null;
   tracked: boolean;
+  sampling_tier?: RepositoryTracking["sampling_tier"];
+  tracking?: RepositoryTracking | null;
   recommendation_score: number;
   reasons: string[];
   is_read: boolean;
@@ -417,7 +498,7 @@ export type Project = {
   discovery_channels?: string[];
 };
 export type Recommendation = {
-  article: Article;
+  article: ArticleList;
   recommendation_score: number;
   reasons: string[];
   related_count: number;
@@ -471,8 +552,21 @@ export type Dashboard = {
     project_candidates_truncated: boolean;
     article_candidates_truncated: boolean;
     candidate_limit: number;
+    article_candidates_loaded?: number;
+    sections?: Record<
+      string,
+      { budget: number; loaded: number; truncated: boolean }
+    >;
   };
 };
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
     ...init,
@@ -493,7 +587,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* Preserve the HTTP error for non-JSON responses. */
     }
-    throw new Error(detail);
+    throw new ApiError(detail, response.status);
   }
   return response.json() as Promise<T>;
 }
@@ -508,7 +602,7 @@ export const dateTime = (value: string | null) =>
       })
     : "时间未提供";
 
-export function articleTime(article: Article): string {
+export function articleTime(article: ArticleList): string {
   const model = article.metrics?.model;
   if (article.source.kind === "hf_models") {
     const updated =

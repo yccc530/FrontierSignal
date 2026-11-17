@@ -1,16 +1,23 @@
 import math
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
+from sqlalchemy.orm import joinedload
 
-from .models import Article, ArticleLink, Repository, StarSnapshot
+from .models import Article, ArticleLink, Repository, RepositoryTracking, Source, StarSnapshot
 from .momentum import project_momentum
 from .normalizer import canonical_url
 from .projects import parse_time, star_growth
+from .queries import activity_timestamp, article_topic
+from .read_models import article_candidate_query, list_articles, projected_article
 from .recommendation_state import exposure_state, load_policy
+from .repository_tracking import sampling_tier, tracking_key, tracking_view
 from .schemas import ArticleOut
 from .similarity import distinct_model_ids
 from .topics import public_topics
+
+CANDIDATE_LIMIT = 1000
 
 
 def recency(value: datetime | None, at: datetime, half_life_hours: float) -> float:
@@ -22,6 +29,8 @@ def recency(value: datetime | None, at: datetime, half_life_hours: float) -> flo
 
 def activity_time(article):
     if article.source.kind in {"hf_models", "hf_datasets"}:
+        if getattr(article, "source_updated_at", None) is not None:
+            return article.source_updated_at
         try:
             model = article.metrics.get("model") or {}
             return (
@@ -78,6 +87,7 @@ def project_view(repository, article, snapshots, at, interests):
         "code_evidence": repository.code_evidence,
         "latest_release": repository.latest_release,
         "tracked": repository.tracked,
+        "sampling_tier": sampling_tier(repository, at),
         "recommendation_score": momentum["score"],
         "reasons": reasons,
         "is_read": article.is_read,
@@ -90,8 +100,45 @@ def project_view(repository, article, snapshots, at, interests):
 
 
 async def ranked_projects(session, at, interests, topic=None, q=""):
+    repository_fields = (
+        "id",
+        "full_name",
+        "description",
+        "url",
+        "language",
+        "license",
+        "stars",
+        "forks",
+        "size_kb",
+        "created_at",
+        "pushed_at",
+        "updated_at",
+        "observed_at",
+        "first_seen_at",
+        "has_code",
+        "code_evidence",
+        "latest_release",
+        "tracked",
+        "star_history",
+    )
     query = (
-        select(Repository, Article)
+        select(
+            *[getattr(Repository, key).label("repo__" + key) for key in repository_fields],
+            Article.id,
+            Article.summary_zh,
+            Article.status,
+            Article.analysis_error,
+            Article.technical_score,
+            Article.technical_topics,
+            Article.technical_reasons,
+            Article.technical_eligible,
+            Article.is_read,
+            Article.is_favorite,
+            Article.metrics["infrastructure"].label("infrastructure"),
+            Article.metrics["discovery_channels"].label("discovery_channels"),
+            Article.metrics["official_organization"].label("official_organization"),
+        )
+        .select_from(Repository)
         .join(Article, Repository.article_id == Article.id)
         .where(
             or_(
@@ -99,23 +146,42 @@ async def ranked_projects(session, at, interests, topic=None, q=""):
                 Article.metrics["infrastructure"]["kind"].as_string() == "fixed",
             ),
             Repository.archived.is_(False),
-            Repository.tracked.is_(True),
+            or_(
+                Article.metrics["fork"].as_boolean().is_(None),
+                Article.metrics["fork"].as_boolean().is_(False),
+            ),
         )
     )
+    if topic:
+        query = query.where(article_topic(topic))
     if q.strip():
         escaped = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         query = query.where(
             (Repository.full_name.ilike(f"%{escaped}%", escape="\\"))
             | (Repository.description.ilike(f"%{escaped}%", escape="\\"))
         )
-    rows = (await session.execute(query.order_by(Repository.observed_at.desc()).limit(1001))).all()
-    truncated = len(rows) > 1000
-    rows = rows[:1000]
+    result = await session.execute(
+        query.order_by(Repository.observed_at.desc(), Repository.id).limit(CANDIDATE_LIMIT + 1)
+    )
+    projected = result.all()
+    truncated = len(projected) > CANDIDATE_LIMIT
+    rows = []
+    for row in projected[:CANDIDATE_LIMIT]:
+        values = dict(row._mapping)
+        repo = SimpleNamespace(**{key: values.pop("repo__" + key) for key in repository_fields})
+        metrics = {
+            key: values.pop(key)
+            for key in ("infrastructure", "discovery_channels", "official_organization")
+        }
+        metrics["discovery_channels"] = metrics["discovery_channels"] or []
+        rows.append((repo, SimpleNamespace(**values, metrics=metrics)))
     identifiers = [repo.id for repo, _ in rows]
     snapshots = (
         (
-            await session.scalars(
-                select(StarSnapshot).where(
+            await session.execute(
+                select(
+                    StarSnapshot.repository_id, StarSnapshot.observed_at, StarSnapshot.stars
+                ).where(
                     StarSnapshot.repository_id.in_(identifiers),
                     StarSnapshot.observed_at >= at - timedelta(days=9),
                     StarSnapshot.observed_at <= at,
@@ -131,8 +197,23 @@ async def ranked_projects(session, at, interests, topic=None, q=""):
     results = [
         project_view(repo, article, history.get(repo.id, []), at, interests)
         for repo, article in rows
-        if not topic or topic in article.technical_topics
     ]
+    tracking = (
+        {
+            row.full_name: tracking_view(row)
+            for row in await session.scalars(
+                select(RepositoryTracking).where(
+                    RepositoryTracking.full_name.in_(
+                        [tracking_key(repo.full_name) for repo, _ in rows]
+                    )
+                )
+            )
+        }
+        if rows
+        else {}
+    )
+    for item in results:
+        item["tracking"] = tracking.get(tracking_key(item["name"]))
     results.sort(
         key=lambda row: (not row["momentum"]["is_rising"], -row["recommendation_score"], row["id"])
     )
@@ -155,7 +236,10 @@ def article_rank(article, at, interests, include_heat=True):
         score += 10
         reasons.append("官方原始发布，结论仍需独立验证")
     elif article.source.kind == "arxiv":
-        score += 8 if len(article.body) >= 200 else 3
+        body_length = getattr(article, "body_length", None)
+        if body_length is None:
+            body_length = len(article.body)
+        score += 8 if body_length >= 200 else 3
         reasons.append("提供论文摘要与作者信息；预印本不等于已验证结论")
     elif article.source.kind in {"github", "github_discovery", "hf_models", "hf_datasets"}:
         score += 6
@@ -178,7 +262,90 @@ def article_rank(article, at, interests, include_heat=True):
     return round(max(0, min(100, score)), 2), reasons
 
 
-async def recommendation_dashboard(session, at, interests, topic=None):
+def candidate_budgets(section_limits):
+    active = {key: value for key, value in section_limits.items() if value > 0}
+    total = sum(active.values())
+    if not total:
+        return {}
+    budgets = {key: CANDIDATE_LIMIT * value // total for key, value in active.items()}
+    for key in list(active)[: CANDIDATE_LIMIT - sum(budgets.values())]:
+        budgets[key] += 1
+    return budgets
+
+
+async def recommendation_candidates(session, at, topic, policy, projects):
+    activity = activity_timestamp(session.bind.dialect.name)
+    kind = Article.metrics["kind"].as_string()
+    resource = Article.metrics["resource"]["type"].as_string()
+    project_ids = [
+        p["article_id"] for p in projects if p["momentum"]["is_new"] or p["momentum"]["is_rising"]
+    ]
+    query = (
+        select(Article.id)
+        .join(Source, Source.id == Article.source_id)
+        .where(
+            Article.technical_eligible.is_(True),
+            Article.status != "filtered",
+            activity >= at - timedelta(days=30),
+            activity <= at + timedelta(minutes=5),
+            or_(kind.is_(None), kind != "repository", Article.id.in_(project_ids)),
+        )
+    )
+    if topic:
+        query = query.where(article_topic(topic))
+    filters = {
+        "hot": (Source.kind == "hackernews") & (Article.published_at >= at - timedelta(hours=72)),
+        "papers": (Source.kind == "arxiv") & (Article.published_at >= at - timedelta(days=14)),
+        "models": kind.in_(["model", "model_release"]),
+        "tools": resource.in_(["tool", "plugin", "framework", "client", "application"]),
+        "workflows": resource == "workflow",
+        "official": Source.trust == "official",
+        "discoveries": or_(kind.is_(None), kind != "repository"),
+    }
+    budgets = candidate_budgets(policy.section_limits)
+    # Reserve bounded candidate space for the existing fresh-HN seats as well.
+    if "hot" in budgets:
+        fresh = (
+            budgets["hot"] * min(2, policy.section_limits["hot"]) // policy.section_limits["hot"]
+        )
+        budgets["hot"] -= fresh
+        budgets["hot_fresh"] = fresh
+        filters["hot_fresh"] = filters["hot"] & (Article.published_at >= at - timedelta(hours=12))
+    identifiers, coverage = set(), {}
+    for key, budget in budgets.items():
+        if not budget:
+            continue
+        candidates = list(
+            (
+                await session.scalars(
+                    query.where(filters[key])
+                    .order_by(
+                        Article.technical_score.desc(), Article.published_at.desc(), Article.id
+                    )
+                    .limit(budget + 1)
+                )
+            ).all()
+        )
+        identifiers.update(candidates[:budget])
+        coverage[key] = {
+            "budget": budget,
+            "loaded": min(len(candidates), budget),
+            "truncated": len(candidates) > budget,
+        }
+    rows = (
+        [
+            projected_article(row)
+            for row in await session.execute(
+                article_candidate_query().where(Article.id.in_(identifiers)).order_by(Article.id)
+            )
+        ]
+        if identifiers
+        else []
+    )
+    return rows, coverage
+
+
+async def recommendation_dashboard(session, at, interests, topic=None, view="full"):
     policy = await load_policy(session)
     projects, project_truncated = await ranked_projects(session, at, interests, topic)
     project_selection = [p for p in projects if p["momentum"]["is_rising"]][:6]
@@ -190,38 +357,8 @@ async def recommendation_dashboard(session, at, interests, topic=None):
         and p["id"] not in selected_ids
         and p["observed_at"] >= at - timedelta(hours=24)
     ][:4]
-    query = (
-        select(Article)
-        .where(
-            Article.technical_eligible.is_(True),
-            Article.status != "filtered",
-            or_(
-                Article.published_at >= at - timedelta(days=30),
-                Article.updated_at >= at - timedelta(days=30),
-            ),
-            func.coalesce(Article.published_at, Article.collected_at) <= at + timedelta(minutes=5),
-        )
-        .order_by(Article.technical_score.desc(), Article.published_at.desc())
-        .limit(1001)
-    )
-    rows = list((await session.scalars(query)).all())
-    truncated = len(rows) > 1000
-    rows = [
-        row
-        for row in rows[:1000]
-        if (not topic or topic in row.technical_topics)
-        and (
-            row.metrics.get("kind") != "repository"
-            or row.id
-            in {
-                p["article_id"]
-                for p in projects
-                if p["momentum"]["is_new"] or p["momentum"]["is_rising"]
-            }
-        )
-        and activity_time(row) is not None
-        and at - timedelta(days=30) <= activity_time(row) <= at + timedelta(minutes=5)
-    ]
+    rows, candidate_coverage = await recommendation_candidates(session, at, topic, policy, projects)
+    truncated = any(item["truncated"] for item in candidate_coverage.values())
     rows_by_id = {row.id: row for row in rows}
     links = (
         (
@@ -256,25 +393,34 @@ async def recommendation_dashboard(session, at, interests, topic=None):
     model_ids = set()
     exposures = await exposure_state(session, rows, at, policy.repeat_hours)
     topic_counts = {}
+    ranks, topics_by_id, urls_by_id, model_ids_by_id = {}, {}, {}, {}
+    interest_set = set(interests)
+    for row in rows:
+        ranks[row.id] = {heat: article_rank(row, at, interest_set, heat) for heat in (True, False)}
+        model = row.metrics.get("model") or {}
+        explicit = [key for key in row.technical_topics if key in policy.topic_weights]
+        topics_by_id[row.id] = (
+            [topic]
+            if topic
+            else explicit or model.get("topics") or row.technical_topics or ["other"]
+        )
+        urls_by_id[row.id] = canonical_url(row.original_url)
+        model_id = model.get("id")
+        model_ids_by_id[row.id] = model_id.casefold() if isinstance(model_id, str) else None
 
     def choose(candidates, limit=6, heat=True):
         if limit <= 0:
             return []
 
         def fair_key(row):
-            model_topics = (row.metrics.get("model") or {}).get("topics", [])
-            explicit = [key for key in row.technical_topics if key in policy.topic_weights]
-            topics = (
-                [topic] if topic else explicit or model_topics or row.technical_topics or ["other"]
-            )
             focus = min(
-                topics,
+                topics_by_id[row.id],
                 key=lambda key: (topic_counts.get(key, 0) / policy.topic_weights.get(key, 1), key),
             )
             return (
                 exposures[row.id]["recent"],
                 topic_counts.get(focus, 0) / policy.topic_weights.get(focus, 1),
-                -article_rank(row, at, interests, heat)[0],
+                -ranks[row.id][heat][0],
                 row.id,
             ), focus
 
@@ -283,9 +429,8 @@ async def recommendation_dashboard(session, at, interests, topic=None):
         while ranked:
             row = min(ranked, key=lambda row: fair_key(row)[0])
             ranked.remove(row)
-            url = canonical_url(row.original_url)
-            model_id = (row.metrics.get("model") or {}).get("id")
-            model_id = model_id.casefold() if isinstance(model_id, str) else None
+            url = urls_by_id[row.id]
+            model_id = model_ids_by_id[row.id]
             if row.id in seen or (url and url in urls) or neighbors.get(row.id, set()) & seen:
                 continue
             if model_id and model_id in model_ids:
@@ -297,10 +442,10 @@ async def recommendation_dashboard(session, at, interests, topic=None):
                 urls.add(url)
             if model_id:
                 model_ids.add(model_id)
-            score, reasons = article_rank(row, at, interests, heat)
+            score, reasons = ranks[row.id][heat]
             selected.append(
                 {
-                    "article": ArticleOut.model_validate(row).model_dump(),
+                    "article": row.id,
                     "recommendation_score": score,
                     "reasons": reasons,
                     "related_count": len(neighbors.get(row.id, set())),
@@ -367,6 +512,25 @@ async def recommendation_dashboard(session, at, interests, topic=None):
         limit=policy.section_limits["discoveries"],
         heat=False,
     )
+    selected = hot + papers + models + tools + workflows + official + discoveries
+    identifiers = [item["article"] for item in selected]
+    if view == "list":
+        articles = await list_articles(session, identifiers)
+    else:
+        full_rows = (
+            (
+                await session.scalars(
+                    select(Article)
+                    .where(Article.id.in_(identifiers))
+                    .options(joinedload(Article.source).defer(Source.cursor, raiseload=True))
+                )
+            ).all()
+            if identifiers
+            else []
+        )
+        articles = {row.id: ArticleOut.model_validate(row).model_dump() for row in full_rows}
+    for item in selected:
+        item["article"] = articles[item["article"]]
     return {
         "generated_at": at,
         "topics": public_topics(),
@@ -427,6 +591,8 @@ async def recommendation_dashboard(session, at, interests, topic=None):
         "coverage": {
             "project_candidates_truncated": project_truncated,
             "article_candidates_truncated": truncated,
-            "candidate_limit": 1000,
+            "candidate_limit": CANDIDATE_LIMIT,
+            "article_candidates_loaded": len(rows),
+            "sections": candidate_coverage,
         },
     }

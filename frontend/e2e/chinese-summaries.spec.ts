@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   makeDashboard,
+  makeArticle,
   makeProject,
   makeRecommendation,
 } from "../src/test-fixtures";
@@ -8,9 +9,10 @@ import {
 test("fixture: Chinese summaries persist, placeholders stay honest and policy writes are explicit", async ({
   page,
 }) => {
-  const recommendation = makeRecommendation("paper");
+  const article = makeArticle("paper");
+  const recommendation = makeRecommendation("paper", { article });
   recommendation.article.title = "Original paper title";
-  recommendation.article.body =
+  article.body =
     "This is the English abstract retained in the original record.";
   const project = makeProject("repository");
   project.description = "An original English project description.";
@@ -93,9 +95,7 @@ test("fixture: Chinese summaries persist, placeholders stay honest and policy wr
   await expect(
     page.getByText("中文摘要待生成，原文已保留。", { exact: true }),
   ).toHaveCount(2);
-  await expect(
-    page.getByText(recommendation.article.body, { exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByText(article.body, { exact: true })).toHaveCount(0);
   await expect(
     page.getByText(project.description, { exact: true }),
   ).toHaveCount(0);

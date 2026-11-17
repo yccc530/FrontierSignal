@@ -13,6 +13,7 @@ import { Switch } from "../components/ui/switch";
 import DiscoveryBudget from "../components/DiscoveryBudget";
 import RecommendationControls from "../components/RecommendationControls";
 import ChineseSummaries from "../components/ChineseSummaries";
+import GitHubTracking from "../components/GitHubTracking";
 
 function editable(value: SystemSettings): LLMConfig {
   return {
@@ -31,7 +32,7 @@ export default function Settings() {
   const stats = useStats();
   const topics = useQuery({
     queryKey: ["topics"],
-    queryFn: () => api<Topic[]>("/topics"),
+    queryFn: ({ signal }) => api<Topic[]>("/topics", { signal }),
   });
   const save = useAction("PATCH");
   const probe = useAction();
@@ -218,6 +219,7 @@ export default function Settings() {
             <RecommendationControls topics={topics.data || []} />
           </section>
           <ChineseSummaries />
+          <GitHubTracking />
           <section className="settings-section">
             <div className="section-label">
               情报分类<span>{categories.data?.length ?? "—"} 个</span>

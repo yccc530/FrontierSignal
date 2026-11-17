@@ -39,10 +39,50 @@ class AnalysisResult(BaseModel):
 
 
 class ProviderError(Exception):
-    def __init__(self, message: str, retryable: bool = True, delay: float = 0.0):
+    def __init__(
+        self,
+        message: str,
+        retryable: bool = True,
+        delay: float = 0.0,
+        *,
+        code: str = "provider",
+        http_status: int | None = None,
+        validation_errors: list | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+    ):
         super().__init__(message)
         self.retryable = retryable
         self.delay = delay
+        self.code, self.http_status = code, http_status
+        self.validation_errors = validation_errors
+        self.input_tokens, self.output_tokens = input_tokens, output_tokens
+
+
+def reported_usage(data):
+    usage = data.get("usage") if isinstance(data, dict) else None
+    usage = usage if isinstance(usage, dict) else {}
+
+    def tokens(key):
+        value = usage.get(key)
+        return value if type(value) is int and 0 <= value <= 2_147_483_647 else None
+
+    return {"input_tokens": tokens("prompt_tokens"), "output_tokens": tokens("completion_tokens")}
+
+
+def validation_diagnostics(exc):
+    errors = []
+    for error in exc.errors(include_input=False, include_context=False, include_url=False)[:16]:
+        # Keep field paths and validator codes, never provider text or unknown property names.
+        path = [
+            str(part) if type(part) is int or part in AnalysisResult.model_fields else "<extra>"
+            for part in error["loc"]
+        ]
+        kind = error["type"]
+        if kind == "value_error" and path and path[0] in {"title_zh", "summary_zh"}:
+            kind = "chinese_required"
+        errors.append({"field": ".".join(path) or "$", "code": kind})
+    return errors
 
 
 @dataclass
@@ -79,6 +119,8 @@ class LLMProvider:
                         delay = retry_after_seconds(response.headers.get("Retry-After"))
                         raise ProviderError(
                             f"模型服务返回 HTTP {response.status_code}",
+                            code="http",
+                            http_status=response.status_code,
                             delay=delay,
                             retryable=delay <= 60
                             and (response.status_code in {408, 429} or response.status_code >= 500),
@@ -87,15 +129,21 @@ class LLMProvider:
                     async for chunk in response.aiter_bytes():
                         length += len(chunk)
                         if length > 1_000_000:
-                            raise ProviderError("模型响应超过大小限制", retryable=False)
+                            raise ProviderError(
+                                "模型响应超过大小限制", retryable=False, code="response_size"
+                            )
                         chunks.append(chunk)
                     return json.loads(b"".join(chunks))
-        except (httpx.HTTPError, TimeoutError):
-            raise ProviderError("模型请求超时或连接失败") from None
+        except (httpx.TimeoutException, TimeoutError):
+            raise ProviderError("模型请求超时", code="timeout") from None
+        except httpx.HTTPError:
+            raise ProviderError("模型连接失败", code="network") from None
+        except (ValueError, UnicodeError):
+            raise ProviderError("模型响应不是有效 JSON", code="response_json") from None
 
     async def analyze(self, title: str, body: str, categories: dict[str, str]) -> Completion:
         if not self.settings.llm_configured:
-            raise ProviderError("尚未配置模型服务", retryable=False)
+            raise ProviderError("尚未配置模型服务", retryable=False, code="configuration")
         prompt = (
             "你是面向技术研究者的 AI 情报编辑，关注大模型、代码模型、多模态理解、OCR文档模型、Agent、训练推理、算法、评测、开源实现。"
             "同样关注图像生成与编辑、视频生成与控制、语音识别与合成、实时语音、音乐和音效生成模型。"
@@ -134,27 +182,41 @@ class LLMProvider:
         }
         if self.settings.llm_json_mode:
             payload["response_format"] = {"type": "json_object"}
+        data = await self._post("/chat/completions", payload)
+        usage = reported_usage(data)
         try:
-            data = await self._post("/chat/completions", payload)
             content = data["choices"][0]["message"]["content"]
             if not isinstance(content, str):
-                raise ProviderError("模型未返回文本内容")
+                raise TypeError("Missing content")
+        except (KeyError, IndexError, TypeError):
+            raise ProviderError("模型未返回文本内容", code="response_shape", **usage) from None
+        try:
             if content.strip().startswith("```"):
                 content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
             result = AnalysisResult.model_validate_json(content)
-            if result.category not in categories:
-                raise ProviderError("模型返回了未配置的分类")
-            usage = data.get("usage") or {}
-
-            def tokens(key):
-                value = usage.get(key)
-                return value if isinstance(value, int) and value >= 0 else None
-
-            return Completion(result, tokens("prompt_tokens"), tokens("completion_tokens"))
-        except (httpx.TimeoutException, httpx.NetworkError):
-            raise ProviderError("模型请求超时或连接失败") from None
-        except (ValidationError, ValueError, KeyError, IndexError, TypeError):
-            raise ProviderError("模型返回内容未通过格式或中文校验") from None
+        except ValidationError as exc:
+            errors = validation_diagnostics(exc)
+            code = (
+                "content_json"
+                if any(e["code"] == "json_invalid" for e in errors)
+                else (
+                    "chinese" if any(e["code"] == "chinese_required" for e in errors) else "schema"
+                )
+            )
+            raise ProviderError(
+                "模型返回内容未通过格式或中文校验",
+                code=code,
+                validation_errors=errors,
+                **usage,
+            ) from None
+        if result.category not in categories:
+            raise ProviderError(
+                "模型返回了未配置的分类",
+                code="category",
+                validation_errors=[{"field": "category", "code": "unknown_category"}],
+                **usage,
+            )
+        return Completion(result, **usage)
 
     async def embed(self, value: str) -> list[float]:
         try:

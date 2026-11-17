@@ -1,4 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -9,6 +15,7 @@ import {
   Bookmark,
   Box,
   CheckCheck,
+  Check,
   Code2,
   Database,
   FileText,
@@ -24,8 +31,8 @@ import {
   api,
   articleTime,
   dateTime,
-  type Article,
-  type ArticlePage,
+  type ArticleList,
+  type ArticleListPage,
   type Topic,
   type Publisher,
 } from "../lib/api";
@@ -46,11 +53,15 @@ import {
   sourceLabel,
 } from "../components/common";
 import ArticleDetail from "../components/ArticleDetail";
+import { useArticlePatch, useFlaggedQuery } from "../lib/articleFlags";
+import { useVisible } from "../lib/interaction";
 import { Metrics } from "../components/Intelligence";
 import ModelFacts from "../components/ModelFacts";
 import ContentFacts from "../components/ContentFacts";
 import { summaryText } from "../lib/chineseSummary";
 import FeedFacets from "../components/FeedFacets";
+import FeedbackButton from "../components/FeedbackButton";
+import { useResultMotion } from "../lib/contentMotion";
 import SectionTabs, {
   sectionTabId,
   type SectionTab,
@@ -67,7 +78,12 @@ const feedTabs: SectionTab[] = [
 ];
 
 export default function Feed({ favorite = false }: { favorite?: boolean }) {
+  const visible = useVisible();
   const [params, setParams] = useSearchParams();
+  const pendingParams = useRef(params);
+  useLayoutEffect(() => {
+    pendingParams.current = params;
+  }, [params]);
   const q = params.get("q") || "";
   const [draft, setDraft] = useState(q);
   const [selected, setSelected] = useState<string | null>(null);
@@ -76,22 +92,23 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
   const sources = useSources();
   const topics = useQuery({
     queryKey: ["topics"],
-    queryFn: () => api<Topic[]>("/topics"),
+    queryFn: ({ signal }) => api<Topic[]>("/topics", { signal }),
   });
   const publishers = useQuery({
     queryKey: ["publishers"],
-    queryFn: () => api<Publisher[]>("/publishers"),
+    queryFn: ({ signal }) => api<Publisher[]>("/publishers", { signal }),
   });
   const categories = useCategories();
   const stats = useStats();
   const settings = useSettings();
   const collect = useAction();
   const analyze = useAction();
-  const patch = useAction("PATCH");
+  const patch = useArticlePatch();
   const page = Math.max(1, Number(params.get("page")) || 1);
   const query = new URLSearchParams(params);
   query.set("page", String(page));
   query.set("page_size", "20");
+  query.set("view", "list");
   if (favorite) query.set("favorite", "true");
   if (!favorite && params.get("technical") !== "all")
     query.set("technical", params.get("technical") || "true");
@@ -109,61 +126,93 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
     }
     query.delete(input);
   }
-  const articles = useQuery({
+  const articles = useFlaggedQuery({
     queryKey: ["articles", query.toString()],
-    queryFn: () => api<ArticlePage>(`/articles?${query}`),
-    refetchInterval: 5000,
+    queryFn: ({ signal }) =>
+      api<ArticleListPage>(`/articles?${query}`, { signal }),
+    refetchInterval: visible
+      ? stats.data?.active_tasks
+        ? 5000
+        : 30000
+      : false,
+    refetchOnWindowFocus: "always",
   });
-  const change = (key: string, value: string) =>
-    setParams((previous) => {
-      if (key === "content_type" && (previous.get(key) || "") === value)
-        return previous;
-      const next = new URLSearchParams(previous);
-      value ? next.set(key, value) : next.delete(key);
-      if (key !== "page") next.delete("page");
-      if (key === "content_type") {
-        const sort = previous.get("sort") || "";
-        const source = previous.get("source");
-        if (
-          (["downloads", "likes"].includes(sort) &&
-            ["hf-models", "hf-datasets"].includes(source || "")) ||
-          (["points", "comments"].includes(sort) && source === "hackernews")
-        )
-          next.delete("source");
-      }
+  const motion = useResultMotion(
+    params.toString(),
+    !!articles.data && !articles.isPlaceholderData,
+    articles.isError,
+  );
+  useEffect(() => {
+    if (!articles.data || articles.isFetching || articles.isPlaceholderData)
+      return;
+    const last = Math.max(1, Math.ceil(articles.data.total / 20));
+    if (page > last)
+      setParams(
+        (previous) => {
+          const next = new URLSearchParams(previous);
+          next.set("page", String(last));
+          return next;
+        },
+        { replace: true },
+      );
+  }, [
+    articles.data,
+    articles.isFetching,
+    articles.isPlaceholderData,
+    page,
+    setParams,
+  ]);
+  const change = (key: string, value: string) => {
+    const previous = pendingParams.current;
+    if (key === "content_type" && (previous.get(key) || "") === value) return;
+    const next = new URLSearchParams(previous);
+    value ? next.set(key, value) : next.delete(key);
+    if (key !== "page") next.delete("page");
+    if (key === "content_type") {
+      const sort = previous.get("sort") || "";
+      const source = previous.get("source");
       if (
-        ["source", "content_type", "publisher"].includes(key) &&
-        ["citations", "downloads", "likes", "points", "comments"].includes(
-          next.get("sort") || "",
-        )
+        (["downloads", "likes"].includes(sort) &&
+          ["hf-models", "hf-datasets"].includes(source || "")) ||
+        (["points", "comments"].includes(sort) && source === "hackernews")
       )
-        next.delete("sort");
-      if (key === "sort" && value === "citations") {
-        next.set("content_type", "papers");
-        if (
-          sources.data?.find((source) => source.id === next.get("source"))
-            ?.kind !== "arxiv"
-        )
-          next.delete("source");
-        next.delete("publisher");
-      } else if (key === "sort" && ["downloads", "likes"].includes(value)) {
-        const datasets =
-          next.get("content_type") === "datasets" ||
-          next.get("source") === "hf-datasets";
-        next.set("content_type", datasets ? "datasets" : "models");
-        next.set("source", datasets ? "hf-datasets" : "hf-models");
-      } else if (key === "sort" && ["points", "comments"].includes(value)) {
-        next.set("source", "hackernews");
-        next.delete("content_type");
-        next.delete("publisher");
-      }
-      return next;
-    });
+        next.delete("source");
+    }
+    if (
+      ["source", "content_type", "publisher"].includes(key) &&
+      ["citations", "downloads", "likes", "points", "comments"].includes(
+        next.get("sort") || "",
+      )
+    )
+      next.delete("sort");
+    if (key === "sort" && value === "citations") {
+      next.set("content_type", "papers");
+      if (
+        sources.data?.find((source) => source.id === next.get("source"))
+          ?.kind !== "arxiv"
+      )
+        next.delete("source");
+      next.delete("publisher");
+    } else if (key === "sort" && ["downloads", "likes"].includes(value)) {
+      const datasets =
+        next.get("content_type") === "datasets" ||
+        next.get("source") === "hf-datasets";
+      next.set("content_type", datasets ? "datasets" : "models");
+      next.set("source", datasets ? "hf-datasets" : "hf-models");
+    } else if (key === "sort" && ["points", "comments"].includes(value)) {
+      next.set("source", "hackernews");
+      next.delete("content_type");
+      next.delete("publisher");
+    }
+    motion.prepare(next.toString(), key === "content_type" ? "tab" : "list");
+    pendingParams.current = next;
+    setParams(next);
+  };
   const submitSearch = (event: FormEvent) => {
     event.preventDefault();
     change("q", draft.trim());
   };
-  const open = (article: Article) => {
+  const open = (article: ArticleList) => {
     setSelected(article.id);
     if (!article.is_read)
       patch.mutate({
@@ -400,7 +449,9 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
       </div>
       <div className="feed-layout">
         <section
+          ref={motion.ref}
           className="feed-list"
+          aria-busy={articles.isFetching}
           id="feed-content-panel"
           role="tabpanel"
           aria-labelledby={sectionTabId(
@@ -475,25 +526,29 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
                   )}
                 </div>
                 <div className="row-actions">
-                  <IconButton
+                  <FeedbackButton
                     label={article.is_read ? "标为未读" : "标为已读"}
                     active={article.is_read}
                     disabled={patch.isPending}
                     onClick={() =>
-                      patch.mutate({
+                      patch.mutateAsync({
                         path: `/articles/${article.id}`,
                         body: { is_read: !article.is_read },
                       })
                     }
                   >
-                    <CheckCheck size={16} />
-                  </IconButton>
-                  <IconButton
+                    {article.is_read ? (
+                      <CheckCheck size={16} />
+                    ) : (
+                      <Check size={16} />
+                    )}
+                  </FeedbackButton>
+                  <FeedbackButton
                     label={article.is_favorite ? "取消收藏" : "收藏"}
                     active={article.is_favorite}
                     disabled={patch.isPending}
                     onClick={() =>
-                      patch.mutate({
+                      patch.mutateAsync({
                         path: `/articles/${article.id}`,
                         body: { is_favorite: !article.is_favorite },
                       })
@@ -503,7 +558,7 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
                       size={16}
                       fill={article.is_favorite ? "currentColor" : "none"}
                     />
-                  </IconButton>
+                  </FeedbackButton>
                   {article.original_url && (
                     <a
                       className="original-link"

@@ -2,14 +2,19 @@ import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { api, dateTime, type SummaryCoverage } from "../lib/api";
 import { useAction } from "../lib/hooks";
+import { useVisible } from "../lib/interaction";
 import { ErrorNotice } from "./common";
 import { Switch } from "./ui/switch";
 
 export default function ChineseSummaries() {
+  const visible = useVisible();
   const query = useQuery({
     queryKey: ["chinese-summaries"],
-    queryFn: () => api<SummaryCoverage>("/chinese-summaries"),
-    refetchInterval: 5000,
+    queryFn: ({ signal }) =>
+      api<SummaryCoverage>("/chinese-summaries", { signal }),
+    refetchInterval: (query) =>
+      visible ? (query.state.data?.processing ? 5000 : 30000) : false,
+    refetchOnWindowFocus: "always",
   });
   const save = useAction("PATCH");
   const retry = useAction<{ queued: number }>();
@@ -71,7 +76,14 @@ export default function ChineseSummaries() {
           {data.failed > 0 && (
             <button
               className="secondary-button"
-              disabled={retry.isPending}
+              disabled={
+                retry.isPending || (data.requeueable ?? data.failed) === 0
+              }
+              title={
+                (data.requeueable ?? data.failed) === 0
+                  ? "等待重试冷却到期"
+                  : "每条增加一轮处理额度"
+              }
               onClick={() =>
                 retry.mutate({
                   path: "/chinese-summaries/retry",
@@ -84,7 +96,7 @@ export default function ChineseSummaries() {
           )}
           {retry.isSuccess && (
             <p role="status">
-              已重新排队 {retry.data.queued} 条，等待后台处理。
+              已重新排队 {retry.data.queued} 条，每条增加一轮处理额度。
             </p>
           )}
         </>

@@ -57,7 +57,7 @@ function Frequency({
 }
 
 export default function Sources() {
-  const sources = useSources();
+  const sources = useSources(true);
   const patch = useAction("PATCH");
   const collect = useAction();
   const create = useAction();

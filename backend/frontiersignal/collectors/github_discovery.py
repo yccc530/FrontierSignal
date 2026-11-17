@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import re
@@ -17,6 +18,7 @@ from ..models import now
 from ..network import FetchError
 from ..normalizer import RawItem
 from ..projects import normalize_star_history, parse_time
+from ..repository_tracking import TrackingOutcome, tracking_key
 from ..topics import CATALOG, collection_topics, selected_topics
 from .base import Collection
 
@@ -145,6 +147,13 @@ class GitHubDiscoveryCollector:
         self.targets: list[dict] = []
         self.known_resources: dict[str, dict] = {}
         self.http_cache = {}
+        self.cooling_names: set[str] = set()
+        self.on_tracking_outcome = None
+
+    async def record_tracking(self, result, outcome):
+        result.tracking_outcomes.append(outcome)
+        if self.on_tracking_outcome is not None:
+            await self.on_tracking_outcome(outcome)
 
     async def conditional_json(self, url, headers, *, releases=False):
         if not hasattr(self.fetcher, "get"):
@@ -291,26 +300,34 @@ class GitHubDiscoveryCollector:
                 result.errors.append(error)
                 record_scan(scans, group, label=label, topics=group_topics, error=error)
         fixed_tick = int(cursor.get("fixed_tick", 0))
-        fixed_targets = [
-            {
-                "full_name": FIXED_REPOSITORIES[(fixed_tick + step) % len(FIXED_REPOSITORIES)][0],
-                "fixed": True,
-            }
-            for step in range(budget.github_fixed_per_run)
+        fixed_targets, examined = [], 0
+        while (
+            examined < len(FIXED_REPOSITORIES) and len(fixed_targets) < budget.github_fixed_per_run
+        ):
+            name = FIXED_REPOSITORIES[(fixed_tick + examined) % len(FIXED_REPOSITORIES)][0]
+            examined += 1
+            if tracking_key(name) not in self.cooling_names:
+                fixed_targets.append({"full_name": name, "fixed": True, "sampling_tier": "watch"})
+        ordinary = [
+            target
+            for target in self.targets
+            if tracking_key(target["full_name"]) not in self.cooling_names
         ]
         targets = (
             (
                 fixed_targets
-                + [target for target in self.targets if not fixed_repository(target["full_name"])]
+                + [target for target in ordinary if not fixed_repository(target["full_name"])]
             )[: config.github_track_per_run]
-            if fixed_targets
-            else list(self.targets)
+            if budget.github_fixed_per_run
+            else ordinary[: config.github_track_per_run]
         )
         if not targets:
             targets = [
                 {"id": identifier, "full_name": item["repository"]["full_name"]}
-                for identifier, item in list(observations.items())[: config.github_track_per_run]
-            ]
+                for identifier, item in observations.items()
+                if tracking_key(item["repository"]["full_name"]) not in self.cooling_names
+            ][: config.github_track_per_run]
+        core_limited = False
         for target in targets:
             name = target["full_name"]
             if not REPOSITORY.fullmatch(name) or any(
@@ -318,9 +335,19 @@ class GitHubDiscoveryCollector:
             ):
                 result.errors.append("GitHub 已跟踪项目名称无效")
                 continue
+            stage, outcome, metadata_received = "repository", None, False
+            tier = target.get("sampling_tier", "library")
             try:
                 repo = await self.conditional_json(f"https://api.github.com/repos/{name}", headers)
                 self._remember(observations, repo)
+                metadata_received = True
+                if "sampling_tier" not in target:
+                    created = parse_time(repo.get("created_at"))
+                    tier = (
+                        "watch"
+                        if created and now() - timedelta(days=90) <= created <= now()
+                        else "library"
+                    )
                 target["id"] = str(repo["id"])
                 item = observations[str(repo["id"])]
                 item["tracking_attempted"] = True
@@ -329,6 +356,7 @@ class GitHubDiscoveryCollector:
                     item.setdefault("discovery_channels", []).append("infrastructure")
                     item.setdefault("discovery_groups", []).append(f"fixed:{name}")
                 release_url = f"https://api.github.com/repos/{name}/releases?per_page=3"
+                stage = "releases"
                 releases = await self.conditional_json(
                     release_url,
                     headers,
@@ -388,7 +416,14 @@ class GitHubDiscoveryCollector:
                         count=1,
                         filtered=0,
                     )
+            except asyncio.CancelledError:
+                outcome = TrackingOutcome(name, now(), tier, stage, "interrupted")
+                raise
             except Exception as exc:
+                outcome = TrackingOutcome.failure(name, tier, stage, exc)
+                outcome.attempted = outcome.attempted or metadata_received
+                self.cooling_names.add(tracking_key(name))
+                core_limited = outcome.error_code == "rate_limit"
                 result.errors.append(error_message(exc, f"版本跟踪 {name}"))
                 if target.get("fixed"):
                     record_scan(
@@ -400,6 +435,13 @@ class GitHubDiscoveryCollector:
                         partial=str(target.get("id")) in observations,
                         error=error_message(exc, "固定仓库跟踪"),
                     )
+            finally:
+                await self.record_tracking(
+                    result,
+                    outcome or TrackingOutcome(name, now(), tier, stage),
+                )
+            if core_limited:
+                break
         recent = sorted(
             observations.values(),
             key=lambda item: item["repository"].get("created_at") or "",
@@ -412,6 +454,10 @@ class GitHubDiscoveryCollector:
         checked = set()
         for observation in history_candidates:
             repo = observation["repository"]
+            if core_limited:
+                break
+            if tracking_key(repo["full_name"]) in self.cooling_names:
+                continue
             if len(checked) >= config.github_history_checks:
                 break
             if repo["id"] in checked:
@@ -426,8 +472,16 @@ class GitHubDiscoveryCollector:
             except Exception as exc:
                 result.errors.append(error_message(exc, f"获星历史 {repo['full_name']}"))
                 if isinstance(exc, FetchError) and exc.status in {403, 429}:
+                    core_limited = exc.rate_limited
                     break
-        for observation in list(observations.values())[: config.github_code_checks]:
+        code_candidates = [
+            item
+            for item in observations.values()
+            if tracking_key(item["repository"]["full_name"]) not in self.cooling_names
+        ]
+        for observation in code_candidates[: config.github_code_checks]:
+            if core_limited:
+                break
             repo = observation["repository"]
             name = repo["full_name"]
             try:
@@ -458,6 +512,7 @@ class GitHubDiscoveryCollector:
                 )
             except Exception as exc:
                 result.errors.append(error_message(exc, f"代码核验 {name}"))
+                core_limited = isinstance(exc, FetchError) and exc.rate_limited
         readme_budget = config.github_readme_checks
         for observation in observations.values():
             repo = observation["repository"]
@@ -468,7 +523,11 @@ class GitHubDiscoveryCollector:
                 resource["readme_status"] = "cached"
                 continue
             resource["readme_status"] = "stale" if previous.get("readme_sha") else "not_fetched"
-            if readme_budget <= 0:
+            if (
+                readme_budget <= 0
+                or core_limited
+                or tracking_key(repo["full_name"]) in self.cooling_names
+            ):
                 continue
             readme_budget -= 1
             try:
@@ -494,6 +553,7 @@ class GitHubDiscoveryCollector:
                 if exc.status != 404:
                     result.errors.append(error_message(exc, f"README {repo['full_name']}"))
                 resource["readme_status"] = "unavailable"
+                core_limited = exc.rate_limited
             except Exception as exc:
                 result.errors.append(error_message(exc, f"README {repo['full_name']}"))
                 resource["readme_status"] = "unavailable"
@@ -504,7 +564,7 @@ class GitHubDiscoveryCollector:
             "discovery_tick": tick + steps,
             "mature_tick": mature_tick + budget.github_mature_queries,
             "organization_tick": organization_tick + budget.github_organization_queries,
-            "fixed_tick": fixed_tick + budget.github_fixed_per_run,
+            "fixed_tick": fixed_tick + examined,
             "http_cache": {},
             "scans": {
                 key: value

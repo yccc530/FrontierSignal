@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowRight,
@@ -30,6 +29,8 @@ import {
 import { selectFeatured } from "../lib/featured";
 import { summaryText } from "../lib/chineseSummary";
 import { useAction, useSources } from "../lib/hooks";
+import { useArticlePatch, useFlaggedQuery } from "../lib/articleFlags";
+import { useResultMotion } from "../lib/contentMotion";
 import {
   Empty,
   ErrorNotice,
@@ -357,17 +358,23 @@ export default function Discover() {
   const [exposureError, setExposureError] = useState<Error | null>(null);
   const recorded = useRef(new Set<string>());
   const collect = useAction();
-  const patch = useAction("PATCH");
+  const patch = useArticlePatch();
   const sources = useSources();
-  const dashboard = useQuery({
-    queryKey: ["recommendations", topic],
-    queryFn: () =>
+  const dashboard = useFlaggedQuery({
+    queryKey: ["recommendations", topic, "list"],
+    queryFn: ({ signal }) =>
       api<Dashboard>(
-        `/recommendations${topic ? `?topic=${encodeURIComponent(topic)}` : ""}`,
+        `/recommendations?view=list${topic ? `&topic=${encodeURIComponent(topic)}` : ""}`,
+        { signal },
       ),
     refetchOnWindowFocus: false,
   });
   const data = dashboard.data;
+  const motion = useResultMotion(
+    params.toString(),
+    !!data && !dashboard.isPlaceholderData,
+    dashboard.isError,
+  );
   const activeTopic = data?.topics.find((item) => item.id === topic);
   const requestedTab = params.get("tab") || "featured";
   const visibleSections =
@@ -408,6 +415,7 @@ export default function Discover() {
     const next = new URLSearchParams(params);
     if (id === "featured") next.delete("tab");
     else next.set("tab", id);
+    motion.prepare(next.toString(), "tab");
     setParams(next);
     document.documentElement.scrollTop = 0;
     document.body.scrollTop = 0;
@@ -505,7 +513,10 @@ export default function Discover() {
       {data && (
         <>
           <div className="discovery-toolbar">
-            <TopicNavigation topics={data.topics} />
+            <TopicNavigation
+              topics={data.topics}
+              onNavigate={(next) => motion.prepare(next, "list")}
+            />
             <span>更新于 {dateTime(data.generated_at)}</span>
           </div>
           <SectionTabs
@@ -518,7 +529,9 @@ export default function Discover() {
           <Interests topics={data.topics} initial={data.interests} />
           <ErrorNotice error={exposureError} />
           <div
+            ref={motion.ref}
             id="recommendation-panel"
+            aria-busy={dashboard.isFetching}
             role="tabpanel"
             aria-labelledby={sectionTabId("recommendation-panel", activeTab)}
             tabIndex={0}
@@ -673,8 +686,8 @@ export default function Discover() {
           {(data.coverage.project_candidates_truncated ||
             data.coverage.article_candidates_truncated) && (
             <p className="notice">
-              推荐基于当前最多 {data.coverage.candidate_limit}{" "}
-              条候选；更多历史内容可在资讯库检索。
+              推荐栏目共享最多 {data.coverage.candidate_limit}{" "}
+              条候选预算，项目候选单独设限；更多内容可在资讯库检索。
             </p>
           )}
         </>

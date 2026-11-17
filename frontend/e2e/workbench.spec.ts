@@ -103,11 +103,11 @@ test("favorite and read states survive reload", async ({ page, request }) => {
     await row.getByRole("button", { name: "收藏", exact: true }).click();
     await expect(
       row.getByRole("button", { name: "取消收藏", exact: true }),
-    ).toBeVisible();
+    ).toBeEnabled();
     await row.getByRole("button", { name: "标为已读", exact: true }).click();
     await expect(
       row.getByRole("button", { name: "标为未读", exact: true }),
-    ).toBeVisible();
+    ).toBeEnabled();
     await page.reload();
     await expect(
       row.getByRole("button", { name: "取消收藏", exact: true }),
@@ -121,7 +121,8 @@ test("favorite and read states survive reload", async ({ page, request }) => {
     );
     const saved = page.waitForResponse(
       (response) =>
-        response.url().endsWith(`/api/articles/${article.id}`) &&
+        new URL(response.url()).pathname === `/api/articles/${article.id}` &&
+        new URL(response.url()).searchParams.get("view") === "flags" &&
         response.request().method() === "PATCH",
     );
     await page

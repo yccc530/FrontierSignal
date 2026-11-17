@@ -241,11 +241,14 @@ it("opens the selected topic's content without recommendation share controls or 
     "true",
   );
   expect(
-    vi
-      .mocked(fetch)
-      .mock.calls.some(([path]) =>
-        String(path).includes("/recommendations?topic=image"),
-      ),
+    vi.mocked(fetch).mock.calls.some(([path]) => {
+      const url = new URL(String(path), "http://localhost");
+      return (
+        url.pathname === "/api/recommendations" &&
+        url.searchParams.get("topic") === "image" &&
+        url.searchParams.get("view") === "list"
+      );
+    }),
   ).toBe(true);
   expect(
     vi

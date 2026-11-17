@@ -26,6 +26,7 @@ TABLES = [
     "article_links",
     "article_embeddings",
     "repositories",
+    "repository_tracking",
     "star_snapshots",
     "workbench_state",
     "recommendation_views",
@@ -44,11 +45,18 @@ def connect(database=None, autocommit=False):
 
 
 def counts(conn, tables=None):
+    if tables is None:
+        tables = [
+            name
+            for name in TABLES
+            if name != "repository_tracking"
+            or conn.execute("SELECT to_regclass(%s)", (name,)).fetchone()[0] is not None
+        ]
     return {
         name: conn.execute(
             sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(name))
         ).fetchone()[0]
-        for name in (TABLES if tables is None else tables)
+        for name in tables
     }
 
 

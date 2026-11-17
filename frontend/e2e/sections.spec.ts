@@ -51,6 +51,7 @@ async function fixtures(page: Page, dashboard: Dashboard) {
     if (url.pathname === "/api/recommendation-policy")
       policyReads.push(url.href);
     const responses: Record<string, unknown> = {
+      "/api/discovery/github-tracking": { items: [], truncated: false },
       "/api/chinese-summaries": {
         policy: { all_content: false },
         automatic: false,

@@ -1,4 +1,6 @@
 import type { LucideIcon } from "lucide-react";
+import { useRef } from "react";
+import { useIndicator } from "../lib/interaction";
 
 export type SectionTab = {
   id: string;
@@ -23,8 +25,11 @@ export default function SectionTabs({
   value: string;
   onChange: (id: string) => void;
 }) {
+  const root = useRef<HTMLDivElement>(null);
+  const indicator = useIndicator(root, value);
   return (
-    <div className="section-tabs" role="tablist" aria-label={label}>
+    <div ref={root} className="section-tabs" role="tablist" aria-label={label}>
+      <span ref={indicator} className="tab-indicator" aria-hidden="true" />
       {items.map(({ id, label: itemLabel, count, icon: Icon }) => (
         <button
           key={id}

@@ -63,12 +63,76 @@ npm --prefix frontend run build
 
 可以按受影响文件缩小 pytest 范围。测试覆盖标准化、URL、精确去重、数据库交互、模型失败重试、任务状态、推荐窗口与核心前端交互。
 
+`tests/test_read_performance.py` 验证超过千条时的主题 / 有效时间 / 栏目候选范围、讨论新帖预算、
+动态主题公平性、去重与展示状态、SQL 正文长度评分、轻量 API 与完整详情兼容，以及不返回完整正文 / 指标 / 来源游标。
+`scripts/integration_db.py` 在新建随机 PostgreSQL 库验证迁移、pgvector、时间线索引升级 / 回退、旧审计保留，以及读取与失败闭环测试，结束后只移除该临时库。
+安装与服务端兼容的 `pg_dump` / `pg_restore` 后，可执行 `uv run python scripts/integration_db.py --verify-backup`，额外验证新诊断、重试额度和仓库退避的备份恢复；恢复目标为本次新建随机库，随后只清理这次测试库。
+每个 PostgreSQL 测试使用独立随机 schema；`FS_TEST_DATABASE_URL` 仅接受 `fs_test_` 前缀的测试数据库。
+桌面 `list-responses.spec.ts` 使用真正省略正文和详细元数据的夹具，验证列表请求 `view=list`、打开详情另取正文。
+
+`tests/test_article_reading.py` 检查轻量状态的 SQL 投影、响应体积、正文 / 摘要指纹、UTC+14 会话时区、重试资格、精简修改与旧 API 兼容，以及相同标志位不重复写库；该组同时由隔离 PostgreSQL 集成执行。
+`ArticleReading.test.tsx` 验证内容固定、显式更新、读取失败、切换时取消旧请求和跨入口写入回退。
+桌面 `article-reading.spec.ts` 在 1024 / 1280 / 1440 / 1920px 验证滚动不变、空闲时三十秒只请求状态、收藏失败回退、推荐不重算、关闭停止检查，以及收藏 / 未读空末页补齐。
+
+### 桌面交互与动效回归
+
+`ContentMotion.test.tsx` 验证明确目标、慢数据、快速覆盖、失败后后台恢复不重播、最多六条、动态减少动效与卸载取消，以及确认后图标反馈。`feedback.spec.ts` 使用同一受控 API 夹具验证四档桌面、推荐 / 项目 / 资讯筛选、分页、内部阅读过渡、标题焦点、剪贴板失败及后台版本变化。执行命令为 `FS_E2E_BASE_URL=http://127.0.0.1:5177 npx playwright test e2e/feedback.spec.ts`；应指向自己的静态预览，全部 API 必须由夹具拦截。
+
+操作反馈批次的构建分别存入 `.runtime/feedback-before` / `.runtime/feedback-after`，比较时增加 `FS_E2E_ARTIFACT_PREFIX=feedback`，报告写入 `.runtime/feedback-performance.json`，避免覆盖上一轮 `motion-*` 的证据。对应示例：
+
+```bash
+FS_E2E_BASE_URL=http://127.0.0.1:5177 FS_E2E_BASELINE_URL=http://127.0.0.1:5178 FS_E2E_ARTIFACT_PREFIX=feedback npx playwright test e2e/interaction-performance.spec.ts
+```
+
+PowerShell 使用 `$env:FS_E2E_ARTIFACT_PREFIX = 'feedback'` 和相应的两项地址变量，再运行同一测试。所有新增 JS/CSS 分块仍递归统计；减少动效不是功能开关，开启后仍要检查请求、结果、焦点与遮罩清理。
+
+`Interaction.test.tsx`、`ArticleReading.test.tsx` 检查快捷键保护、可选本地存储、动态减少动效 / 可见性订阅清理、旧请求取消、快照回退、复制成功依据以及通知悬停 / 焦点暂停。
+`interaction.spec.ts` 与 `interaction-fixtures.ts` 拦截全部 `/api/**`，验证四档桌面侧栏、换行标签、阅读器 / 命令面板交接、历史返回、慢搜索、中文输入法、真实错误、显式任务提交及动态减少动效。页面 API 不会落到真实后端，不应将这些夹具证明为线上可用性。
+
+在 `frontend` 目录，先构建并启动只绑定回环地址的前端预览，再指定该预览地址执行：
+
+```bash
+FS_E2E_BASE_URL=http://127.0.0.1:5175 npx playwright test e2e/interaction.spec.ts e2e/article-reading.spec.ts e2e/sections.spec.ts e2e/chinese-summaries.spec.ts e2e/failure-recovery.spec.ts e2e/list-responses.spec.ts
+```
+
+Windows PowerShell 先用 `$env:FS_E2E_BASE_URL = 'http://127.0.0.1:5175'` 设置环境，再执行同一 `npx playwright test` 命令。本轮不运行需要真实业务实例的 `workbench.spec.ts` / `discovery.spec.ts`，不手动触发真实采集和模型分析。
+
+可选的 `interaction-performance.spec.ts` 需要同机两个静态构建预览：变更前产物存于 `.runtime/motion-before`，变更后存于 `.runtime/motion-after`。每次重建自己的目标目录使用 `--emptyOutDir`，避免残留旧 chunk 混入统计。它使用同样 20 行紧凑列表夹具，分别测新浏览器上下文冷加载、同上下文查询缓存返回；API 路由拦截会禁用浏览器 HTTP 缓存，不能称为 HTTP 热缓存测量。
+
+```bash
+FS_E2E_BASE_URL=http://127.0.0.1:5175 FS_E2E_BASELINE_URL=http://127.0.0.1:5176 npx playwright test e2e/interaction-performance.spec.ts
+```
+
+未提供 `FS_E2E_BASELINE_URL` 时此项明确跳过。报告 `.runtime/motion-performance.json` 记录 Node / Chromium / OS / CPU、每档三次样本、超过 50ms 的长任务、侧栏十次即时切换的布局累计指标，以及递归统计所有发出的 JS/CSS chunk 的 gzip 字节。体积目标为新增小于 8KB；不能只比较入口 JS。测量包含自动化和布局读取开销，不对任意设备承诺零长任务。
+
+启动关闭调度和模型的独立快照预览后，可比较同五篇资讯的完整详情、状态检查、默认修改与精简修改响应：
+
+```text
+uv run python scripts/benchmark_reading.py --base-url http://127.0.0.1:8013 --output .runtime/reading-api-comparison.json
+```
+
+每个接口默认重复五次，记录中位耗时和未压缩字节；修改请求重复提交原有收藏值，比较的是无状态变化的写入口，不代表实际改变标志位的磁盘写入耗时。脚本只接受本机独立预览端口且检查调度 / 模型关闭，不能在原业务实例上运行。
+
+读取性能比较使用同一份 `scripts/backup.py --output <备份路径>` 快照，
+以 `--restore <备份路径> --new-database fs_read_<唯一名称>` 恢复到独立数据库，再运行：
+
+```text
+uv run python scripts/benchmark_reads.py --database fs_read_<唯一名称> --at <带时区的固定ISO时间> --output <报告路径>
+uv run python scripts/benchmark_reads.py --database fs_read_<唯一名称> --at <同一固定时间> --view list --output <另一报告路径>
+```
+
+脚本不启动应用生命周期、调度或模型处理；使用进程内 ASGI 请求，记录一次预热后默认三次请求的中位数、未压缩响应字节、返回 ID / 分数 / 展示状态与时间线 `EXPLAIN (ANALYZE, BUFFERS)`。
+前后版本必须使用同一快照、研究偏好、固定时间和筛选；索引前后比较只在这个独立库迁移，不改运行库。
+报告和快照放在忽略的本地目录。对比完毕后按明确的数据库名清理测试库，保留可恢复备份；不要将夹具或快照读取当作新增实时采集。
+
 `tests/test_network.py` 还覆盖 GitHub 限流冷却、搜索 / 仓库额度隔离、凭据隔离、到期恢复、
 `Retry-After` 和无效重置时间；使用可控响应与时钟，不消耗真实 API 额度。
 
 `tests/test_chinese_summaries.py` 覆盖显式全量范围、默认补采暂缓、筛除资格保留、重复请求复用及原文独立保存、
 模型 / 内容 / 分类变更与无效缓存不复用、展示优先和历史名额、失败次数限制、覆盖统计和有界重排队。
 `ChineseSummaries.test.tsx` 与 `lib/chineseSummary.test.ts` 检查真实进度字段、显式开关 / 重试请求及缺摘要状态文案。
+`tests/test_failure_recovery.py` 验证资格 / 冷却一致、每次手动仅一轮、并发领取、字段诊断及失败 usage，`tests/test_repository_tracking.py` 验证千条冷却前置过滤、固定仓库首次失败 / 别名、取消后的诊断保留、跨重启共享额度隔离、普通项目可见性及真实快照不变。
+`FailureRecovery.test.tsx` 与 `failure-recovery.spec.ts` 检查字段诊断、已报告的零词元、单次重试、冷却按钮和仓库状态；桌面宽度为 1024 / 1440 / 1920px，不调用真实模型或 GitHub。
 `chinese-summaries.spec.ts` 使用浏览器夹具验证三个桌面宽度、持久化摘要显示和配置操作，不调用真实模型或写入实际策略。
 
 `tests/test_bounded_discovery.py` 覆盖 UTC 日期、有限分页与失败页续采、逐页原始保留、去重、补采 `partial`、
@@ -84,7 +148,7 @@ npm --prefix frontend run build
 配置文件为 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)，工作流名称为 `CI`。
 
 - 推送到 `main`、向 `main` 创建或更新 PR 时自动运行，也支持手动运行。
-- `Backend checks`：Python 3.11、uv 0.12.5，按 `uv.lock` 安装依赖，执行 Ruff 和 pytest。
+- `Backend checks`：Python 3.11、uv 0.12.5，按 `uv.lock` 安装依赖，执行 Ruff、pytest，并使用 PostgreSQL 18 / pgvector 服务运行隔离数据库集成。
 - `Frontend tests and build`：Node.js 22，执行 `npm ci`、Vitest 和 TypeScript / Vite 生产构建。
 - 两个任务并行运行，单个任务最长 15 分钟；同一分支的新运行会取消尚未结束的旧运行。
 - 第三方 Actions 固定到完整提交 SHA；仓库权限仅为读取，checkout 不保留认证凭据。

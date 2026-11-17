@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from .models import Article, RecommendationView, WorkbenchState
 from .normalizer import digest
+from .read_models import article_revision_query, projected_article
 from .topics import CATALOG
 
 SECTION_LIMITS = {
@@ -102,11 +103,12 @@ async def record_views(session, entries, at):
     from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
     insert = pg_insert if session.bind.dialect.name == "postgresql" else sqlite_insert
-    rows = (
-        await session.scalars(
-            select(Article).where(Article.id.in_([e.article_id for e in entries]))
+    rows = [
+        projected_article(row)
+        for row in await session.execute(
+            article_revision_query().where(Article.id.in_([e.article_id for e in entries]))
         )
-    ).all()
+    ]
     signatures = {entry.article_id: entry.revision_hash for entry in entries}
     accepted = 0
     for article in rows:

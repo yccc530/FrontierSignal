@@ -12,12 +12,17 @@ import {
   Blocks,
 } from "lucide-react";
 import { api, type Project, type Topic } from "../lib/api";
-import { useAction, useSources } from "../lib/hooks";
+import { useAction, useSources, useStats } from "../lib/hooks";
+import { useVisible } from "../lib/interaction";
+import { useResultMotion } from "../lib/contentMotion";
+import { useArticlePatch, useFlaggedQuery } from "../lib/articleFlags";
 import { Empty, ErrorNotice, IconButton } from "../components/common";
 import { ProjectHistory, ProjectItem } from "../components/Intelligence";
 import ArticleDetail from "../components/ArticleDetail";
 
 export default function Projects() {
+  const visible = useVisible(),
+    stats = useStats();
   const [params, setParams] = useSearchParams();
   const pendingParams = useRef(params);
   useLayoutEffect(() => {
@@ -27,7 +32,7 @@ export default function Projects() {
   const [selected, setSelected] = useState<string | null>(null);
   const [history, setHistory] = useState<Project | null>(null);
   const collect = useAction();
-  const patch = useAction("PATCH");
+  const patch = useArticlePatch();
   const sources = useSources();
   const page = Math.max(1, Number(params.get("page")) || 1);
   const pool = params.get("pool") || "rising";
@@ -41,27 +46,38 @@ export default function Projects() {
   if (pool === "infrastructure") query.set("sort", sort);
   query.set("page", String(page));
   query.set("page_size", "12");
-  const projects = useQuery({
+  const projects = useFlaggedQuery({
     queryKey: ["projects", query.toString()],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<{
         items: Project[];
         total: number;
         truncated: boolean;
         counts: Record<string, number>;
-      }>(`/projects?${query}`),
-    refetchInterval: 15000,
+      }>(`/projects?${query}`, { signal }),
+    refetchInterval: visible
+      ? stats.data?.active_tasks
+        ? 15000
+        : 30000
+      : false,
+    refetchOnWindowFocus: "always",
   });
   const topics = useQuery({
     queryKey: ["topics"],
-    queryFn: () => api<Topic[]>("/topics"),
+    queryFn: ({ signal }) => api<Topic[]>("/topics", { signal }),
   });
+  const motion = useResultMotion(
+    params.toString(),
+    !!projects.data && !projects.isPlaceholderData,
+    projects.isError,
+  );
   const change = (key: string, value: string) => {
     // Keep rapid filter changes together while the router is still rendering.
     const next = new URLSearchParams(pendingParams.current);
     value ? next.set(key, value) : next.delete(key);
     if (key !== "page") next.delete("page");
     pendingParams.current = next;
+    motion.prepare(next.toString(), key === "pool" ? "tab" : "list");
     setParams(next);
   };
   const submit = (event: FormEvent) => {
@@ -171,32 +187,34 @@ export default function Projects() {
           <option value="updated">最近代码更新</option>
         </select>
       </div>
-      {projects.isPending ? (
-        <Empty title="正在读取项目" busy />
-      ) : projects.data?.items.length ? (
-        <div className="project-grid project-library">
-          {projects.data.items.map((project) => (
-            <ProjectItem
-              key={project.id}
-              project={project}
-              topics={topics.data || []}
-              onOpen={open}
-              onHistory={setHistory}
-              infrastructureView={pool === "infrastructure"}
+      <div ref={motion.ref} aria-busy={projects.isFetching}>
+        {projects.isPending ? (
+          <Empty title="正在读取项目" busy />
+        ) : projects.data?.items.length ? (
+          <div className="project-grid project-library">
+            {projects.data.items.map((project) => (
+              <ProjectItem
+                key={project.id}
+                project={project}
+                topics={topics.data || []}
+                onOpen={open}
+                onHistory={setHistory}
+                infrastructureView={pool === "infrastructure"}
+              />
+            ))}
+          </div>
+        ) : (
+          !projects.error && (
+            <Empty
+              title={
+                pool === "rising"
+                  ? "暂未观测到符合条件的增长异动"
+                  : "没有匹配的项目"
+              }
             />
-          ))}
-        </div>
-      ) : (
-        !projects.error && (
-          <Empty
-            title={
-              pool === "rising"
-                ? "暂未观测到符合条件的增长异动"
-                : "没有匹配的项目"
-            }
-          />
-        )
-      )}
+          )
+        )}
+      </div>
       <div className="pagination">
         <IconButton
           label="上一页"

@@ -59,10 +59,11 @@ class PublicResolver(aiohttp.resolver.ThreadedResolver):
 
 
 class FetchError(Exception):
-    def __init__(self, message, status=None, delay=0.0, *, rate_limited=False):
+    def __init__(self, message, status=None, delay=0.0, *, rate_limited=False, attempted=True):
         super().__init__(message)
         self.status, self.delay = status, delay
         self.rate_limited = rate_limited
+        self.attempted = attempted
 
 
 def retry_after_seconds(value: str | None) -> float:
@@ -93,6 +94,34 @@ class Fetcher:
         )
         return hashlib.sha256(authorization.encode()).hexdigest()
 
+    def github_cooldown_state(self):
+        wall, clock = time.time(), time.monotonic()
+        return [
+            {
+                "identity": identity,
+                "resource": resource,
+                "until": wall + until - clock,
+                "status": status,
+            }
+            for (identity, resource), (until, _, status) in self._github_cooldowns.items()
+            if until > clock
+        ]
+
+    def restore_github_cooldowns(self, rows):
+        for row in rows:
+            delay = row["until"] - time.time()
+            if delay <= 0:
+                continue
+            resource = row["resource"]
+            if resource not in {"all", "search", "core"}:
+                continue
+            message = f"GitHub {resource} 额度冷却中（HTTP {row['status']}），等待上游重置"
+            self._github_cooldowns[(row["identity"], resource)] = (
+                time.monotonic() + delay,
+                message,
+                row["status"],
+            )
+
     def _check_github_cooldown(self, url: str, headers: dict) -> None:
         parsed = urlsplit(url)
         if parsed.hostname != "api.github.com":
@@ -107,7 +136,7 @@ class Fetcher:
             until, message, status = cooldown
             delay = until - time.monotonic()
             if delay > 0:
-                raise FetchError(message, status, delay, rate_limited=True)
+                raise FetchError(message, status, delay, rate_limited=True, attempted=False)
             del self._github_cooldowns[key]
 
     def _response_error(self, url: str, headers: dict, status: int, response_headers) -> FetchError:

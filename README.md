@@ -8,6 +8,16 @@
 
 Discover open-source projects gaining stars quickly, follow model releases and research papers, and organize technical news through search, bookmarks, and traceable source links.
 
+Recommendations filter topics and source timestamps before allocating bounded candidate budgets to each section. Lists load compact card data; opening an article retrieves its full content. Existing API clients keep the full response by default.
+
+Opened articles keep their title, original text, summary, evidence, and related content stable. A compact status check announces new content; choose **Read new version (读取新版本)** to load it. Bookmark and read-state changes update the relevant caches without recalculating recommendations, with failed writes rolled back and filtered pages refilled.
+
+The desktop sidebar can collapse to icons, and articles open in a right-hand reader. **Quick find (快速查找)** offers navigation, recent readings, and bounded article/project search. Ctrl/Cmd+B toggles the sidebar; Ctrl/Cmd+K opens quick find. Reduced-motion preferences apply immediately, and history navigation restores the saved scroll position. See the [desktop interaction guide](docs/usage.md#桌面交互) (Chinese).
+
+Confirmed bookmark, read-state, and copy actions provide brief icon feedback. Section changes, filtered results, and related-article navigation use short content transitions. Existing lists stay visible during slow requests; polling does not replay effects, and explicitly loading a new revision emphasizes only changed titles and summaries.
+
+Failed GitHub tracking uses persistent repository backoff; frequent observation and ordinary project polling have separate intervals without removing stored projects. Summary retries follow the active processing policy, preserve call history, and report field diagnostics with any usage actually returned by the provider.
+
 The application interface and AI-generated titles and summaries currently use Simplified Chinese. Original source content and links are preserved. This English README covers setup and the main workflows; the detailed guides linked below are currently in Chinese.
 
 [Screenshots](#screenshots) · [Quick Start](#quick-start) · [AI Summaries](#ai-summaries) · [Maintenance](#maintenance) · [Development](#development-and-project-documents) · [Translations](#translations)
@@ -152,6 +162,8 @@ Open **Settings (系统设置)** and select **Verify API (验证接口)**. Confi
 Chinese titles and summaries are generated in the background and persisted. Reading an article reuses those results without another model call. Full-paper translation is not implemented. Original content remains available while processing; use **More filters → Processing status → Analyzed (更多筛选 → 处理状态 → 已分析)** to browse completed articles.
 
 To summarize every record, enable **Summarize all articles (全部资讯生成中文摘要)** under **Settings → Chinese summaries (系统设置 → 中文摘要)**. This includes historical backfills and filtered records while preserving their filtering status. Completed results are skipped; identical inputs and model configurations can reuse a valid result. The panel reports actual progress and supports bounded failure retries. Enabling this option increases model usage; historical records are processed gradually.
+
+Each content version initially permits up to three processing rounds. After cooldown, an explicit retry adds one round to an exhausted record, with at most `1 + FS_LLM_MAX_RETRIES` requests in that round. Single-item and bulk retries respect the same scope and backfill deferrals as scheduling; a queued count means eligibility was restored, not that processing has finished or the next batch is guaranteed.
 
 The provider adapter supports configurable OpenAI-compatible Chat Completions services. JSON mode is disabled by default because compatible gateways can support different parameters. Credentials are read from local configuration or environment variables and are not returned in full to the browser. See [configuration](docs/configuration.md) for optional OpenCode gateway import, proxies, and request budgets.
 

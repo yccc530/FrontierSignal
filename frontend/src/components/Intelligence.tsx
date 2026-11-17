@@ -14,13 +14,15 @@ import { useQuery } from "@tanstack/react-query";
 import {
   api,
   dateTime,
-  type Article,
+  type ArticleList,
   type Project,
   type StarGrowth,
   type Topic,
 } from "../lib/api";
-import { useAction } from "../lib/hooks";
+import { useArticlePatch } from "../lib/articleFlags";
+import FeedbackButton from "./FeedbackButton";
 import { summaryText } from "../lib/chineseSummary";
+import { trackingErrors } from "../lib/messages";
 import { Empty, ErrorNotice, IconButton, ReadIndicator } from "./common";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import {
@@ -31,7 +33,7 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 
-export function Metrics({ article }: { article: Article }) {
+export function Metrics({ article }: { article: ArticleList }) {
   const metrics = article.metrics || {};
   return (
     <div className="intelligence-metrics">
@@ -110,7 +112,7 @@ export function ProjectItem({
   onHistory: (project: Project) => void;
   infrastructureView?: boolean;
 }) {
-  const patch = useAction("PATCH");
+  const patch = useArticlePatch();
   const { momentum } = project;
   const signal = momentum.signal;
   const { label, icon: MomentumIcon } = {
@@ -317,6 +319,26 @@ export function ProjectItem({
           创建 {dateTime(project.created_at)} · 采样{" "}
           {dateTime(project.observed_at)}
         </p>
+        {project.sampling_tier && (
+          <p>
+            {project.sampling_tier === "watch"
+              ? "高频观察池"
+              : project.sampling_tier === "disabled"
+                ? "普通项目库 · 未启用巡检"
+                : "普通项目库 · 低频巡检"}
+            {project.tracking &&
+              ` · 下次可尝试 ${dateTime(project.tracking.next_attempt_at)}`}
+          </p>
+        )}
+        {project.tracking?.error_code && (
+          <p className="muted">
+            {trackingErrors[project.tracking.error_code] ||
+              project.tracking.error_code}
+            {project.tracking.http_status
+              ? ` · HTTP ${project.tracking.http_status}`
+              : ""}
+          </p>
+        )}
         <p>
           <GitFork size={12} /> {project.forks.toLocaleString()} forks ·{" "}
           {project.license || "未声明许可证"}
@@ -341,12 +363,12 @@ export function ProjectItem({
           >
             <History size={16} />
           </IconButton>
-          <IconButton
+          <FeedbackButton
             label={`${project.is_favorite ? "取消收藏" : "收藏"} ${project.name}`}
             active={project.is_favorite}
             disabled={patch.isPending}
             onClick={() =>
-              patch.mutate({
+              patch.mutateAsync({
                 path: `/articles/${project.article_id}`,
                 body: { is_favorite: !project.is_favorite },
               })
@@ -356,7 +378,7 @@ export function ProjectItem({
               size={16}
               fill={project.is_favorite ? "currentColor" : "none"}
             />
-          </IconButton>
+          </FeedbackButton>
         </div>
       </div>
       <ErrorNotice error={patch.error} />
@@ -373,9 +395,10 @@ export function ProjectHistory({
 }) {
   const history = useQuery({
     queryKey: ["project-history", project?.id],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<{ observed_at: string; stars: number; forks: number }[]>(
         `/projects/${project?.id}/history`,
+        { signal },
       ),
     enabled: !!project,
   });

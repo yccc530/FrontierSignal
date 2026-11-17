@@ -121,7 +121,11 @@ export function Empty({
     >
       <span className="state-icon" aria-hidden="true">
         {busy ? (
-          <LoaderCircle className="spinning" size={24} />
+          <span className="loading-lines">
+            <span />
+            <span />
+            <span />
+          </span>
         ) : (
           <Inbox size={24} />
         )}

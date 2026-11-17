@@ -16,11 +16,20 @@ from .coverage_audit import coverage_audit
 from .discovery_budget import DiscoveryBudget, public_budget
 from .discovery_state import scan_rows
 from .github_catalog import FIXED_REPOSITORIES, ORGANIZATIONS, public_github_catalog
-from .models import Repository, Source, StarSnapshot, TaskRun, WorkbenchState, now
+from .models import (
+    Repository,
+    RepositoryTracking,
+    Source,
+    StarSnapshot,
+    TaskRun,
+    WorkbenchState,
+    now,
+)
 from .observability import runtime_report
 from .publishers import public_publishers
 from .recommendation_state import RecommendationPolicy, load_policy, record_views
 from .recommendations import ranked_projects, recommendation_dashboard
+from .repository_tracking import tracking_view
 from .topics import CATALOG, TOPICS, public_topics
 
 router = APIRouter(prefix="/api")
@@ -167,6 +176,23 @@ async def github_catalog():
     return public_github_catalog()
 
 
+@router.get("/discovery/github-tracking")
+async def github_tracking(request: Request, limit: int = Query(100, ge=1, le=200)):
+    async with request.app.state.db.sessions() as session:
+        rows = list(
+            await session.scalars(
+                select(RepositoryTracking)
+                .where(RepositoryTracking.error_code.is_not(None))
+                .order_by(RepositoryTracking.updated_at.desc(), RepositoryTracking.full_name)
+                .limit(limit + 1)
+            )
+        )
+        return {
+            "items": [tracking_view(row) for row in rows[:limit]],
+            "truncated": len(rows) > limit,
+        }
+
+
 @router.get("/discovery/budget")
 async def discovery_budget(request: Request):
     return public_budget(request.app.state.settings)
@@ -244,11 +270,13 @@ def validate_topic(topic):
 
 
 @router.get("/recommendations")
-async def recommendations(request: Request, topic: str | None = None):
+async def recommendations(
+    request: Request, topic: str | None = None, view: Literal["full", "list"] = "full"
+):
     validate_topic(topic)
     async with request.app.state.db.sessions() as session:
         return await recommendation_dashboard(
-            session, now(), request.app.state.settings.interest_topics, topic
+            session, now(), request.app.state.settings.interest_topics, topic, view
         )
 
 

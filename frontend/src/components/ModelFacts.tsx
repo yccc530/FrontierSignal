@@ -1,5 +1,5 @@
 import { ArrowUpRight, Box, Code2, FileText } from "lucide-react";
-import { dateTime, type Article } from "../lib/api";
+import { dateTime, type ModelInfo } from "../lib/api";
 
 const tasks: Record<string, string> = {
   "text-generation": "文本生成",
@@ -45,7 +45,7 @@ export default function ModelFacts({
   article,
   detailed = false,
 }: {
-  article: Article;
+  article: { metrics: { model?: Partial<ModelInfo> } };
   detailed?: boolean;
 }) {
   const model = article.metrics?.model;
@@ -78,11 +78,15 @@ export default function ModelFacts({
     >
       <div className="model-tags">
         <strong>{model.publisher}</strong>
-        <span>{releaseNames[model.release_status] || "状态待确认"}</span>
+        <span>
+          {releaseNames[model.release_status || "unknown"] || "状态待确认"}
+        </span>
         {model.task && (
           <span>{model.task_label || tasks[model.task] || model.task}</span>
         )}
-        <span>{accessNames[model.access] || "开放方式待确认"}</span>
+        <span>
+          {accessNames[model.access || "unknown"] || "开放方式待确认"}
+        </span>
       </div>
       {detailed && (
         <>
@@ -117,7 +121,7 @@ export default function ModelFacts({
             </div>
             <div>
               <dt>官方发布日期</dt>
-              <dd>{dateTime(model.release_at)}</dd>
+              <dd>{dateTime(model.release_at || null)}</dd>
             </div>
             {model.hub_created_at && (
               <div>
@@ -181,7 +185,9 @@ export default function ModelFacts({
               ))}
             </details>
           )}
-          {["metadata_only", "unavailable"].includes(model.card_status) && (
+          {["metadata_only", "unavailable"].includes(
+            model.card_status || "",
+          ) && (
             <p className="model-caution">
               模型卡正文尚未完整获取；已保留元数据，已有解读可能来自此前版本。
             </p>

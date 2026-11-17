@@ -2,12 +2,15 @@ import { useQuery } from "@tanstack/react-query";
 import { api, dateTime, type CoverageAudit } from "../lib/api";
 import { Empty, ErrorNotice } from "./common";
 import BackfillControl from "./BackfillControl";
+import { useVisible } from "../lib/interaction";
 
 export default function SourceCoverageAudit() {
+  const visible = useVisible();
   const query = useQuery({
     queryKey: ["coverage-audit"],
-    queryFn: () => api<CoverageAudit>("/discovery/audit"),
-    refetchInterval: 30000,
+    queryFn: ({ signal }) => api<CoverageAudit>("/discovery/audit", { signal }),
+    refetchInterval: visible ? 30000 : false,
+    refetchOnWindowFocus: "always",
   });
   const sources = query.data?.sources ?? [];
   return (

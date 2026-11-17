@@ -8,17 +8,23 @@ import {
 } from "../lib/api";
 import { ErrorNotice } from "./common";
 import SourceCoverageAudit from "./SourceCoverageAudit";
+import { useVisible } from "../lib/interaction";
 
 export default function CoverageMonitor() {
+  const visible = useVisible();
   const coverage = useQuery({
     queryKey: ["discovery-coverage"],
-    queryFn: () => api<DiscoveryCoverage>("/discovery/coverage"),
-    refetchInterval: 30000,
+    queryFn: ({ signal }) =>
+      api<DiscoveryCoverage>("/discovery/coverage", { signal }),
+    refetchInterval: visible ? 30000 : false,
+    refetchOnWindowFocus: "always",
   });
   const runtime = useQuery({
     queryKey: ["runtime-report"],
-    queryFn: () => api<RuntimeReport>("/discovery/runtime"),
-    refetchInterval: 30000,
+    queryFn: ({ signal }) =>
+      api<RuntimeReport>("/discovery/runtime", { signal }),
+    refetchInterval: visible ? 30000 : false,
+    refetchOnWindowFocus: "always",
   });
   const report = runtime.data;
   const publishers =

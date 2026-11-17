@@ -211,6 +211,10 @@ async def test_filtered_summary_failure_is_bounded_and_does_not_reenter_recommen
     pipeline = AnalysisPipeline(db, configured(settings), provider)
     for _ in range(3):
         assert await pipeline.process(article_id) == "failed"
+        assert await pipeline.process(article_id) == "skipped"
+        async with db.sessions() as session:
+            (await session.get(Article, article_id)).retry_at = now() - timedelta(seconds=1)
+            await session.commit()
     assert await pipeline.pending_ids() == []
     async with db.sessions() as session:
         article = await session.get(Article, article_id)
@@ -256,7 +260,8 @@ async def test_policy_and_retry_endpoints_are_explicit_bounded_and_preserve_read
     result = (await client.post("/api/chinese-summaries/retry", json={"limit": 1})).json()
     assert result["queued"] == 1
     async with db.sessions() as session:
-        assert (await session.get(Article, failed)).analysis_attempts == 0
+        retried = await session.get(Article, failed)
+        assert retried.analysis_attempts == 3 and retried.analysis_retry_limit == 4
         assert (await session.get(Article, ready)).analysis_attempts == 3
         assert (await session.get(TaskRun, result["task_id"])).kind == "summary_retry"
         assert await session.scalar(select(func.count()).select_from(AnalysisAttempt)) == 0

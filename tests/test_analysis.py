@@ -118,6 +118,9 @@ async def test_failure_retry_preserves_raw_and_success_not_repeated(database):
     async with db.sessions() as session:
         assert await session.scalar(select(func.count()).select_from(RawRecord)) == 1
         assert (await session.get(Article, article_id)).body == "Original source"
+        assert await pipeline.process(article_id) == "skipped"
+        (await session.get(Article, article_id)).retry_at = None
+        await session.commit()
     provider.fail = False
     assert await pipeline.process(article_id) == "analyzed"
     assert await pipeline.process(article_id) == "skipped"

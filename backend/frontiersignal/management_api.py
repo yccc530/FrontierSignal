@@ -3,11 +3,11 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 
 from .models import AnalysisAttempt, Article, RawRecord, Source, TaskRun, uid
 from .network import validate_feed_url
-from .schemas import ArticleOut, SourceOut
+from .schemas import ArticleFlagsOut, ArticleOut, SourceOut
 
 router = APIRouter(prefix="/api")
 
@@ -18,13 +18,45 @@ class ArticlePatch(BaseModel):
     is_favorite: bool | None = None
 
 
-@router.patch("/articles/{article_id}", response_model=ArticleOut)
-async def update_article(article_id: str, value: ArticlePatch, request: Request):
+@router.patch("/articles/{article_id}", response_model=ArticleOut | ArticleFlagsOut)
+async def update_article(
+    article_id: str,
+    value: ArticlePatch,
+    request: Request,
+    view: Literal["full", "flags"] = "full",
+):
     async with request.app.state.db.sessions() as session:
+        fields = value.model_dump(exclude_none=True)
+        if view == "flags":
+            columns = (Article.id, Article.is_read, Article.is_favorite)
+            row = (
+                (await session.execute(select(*columns).where(Article.id == article_id)))
+                .mappings()
+                .one_or_none()
+            )
+            if row is None:
+                raise HTTPException(404, "Article not found")
+            if any(row[key] != field for key, field in fields.items()):
+                row = (
+                    (
+                        await session.execute(
+                            update(Article)
+                            .where(Article.id == article_id)
+                            .values(**fields)
+                            .returning(*columns)
+                        )
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                if row is None:
+                    raise HTTPException(404, "Article not found")
+            await session.commit()
+            return ArticleFlagsOut.model_validate(row)
         article = await session.get(Article, article_id)
         if not article:
             raise HTTPException(404, "Article not found")
-        for key, field in value.model_dump(exclude_none=True).items():
+        for key, field in fields.items():
             setattr(article, key, field)
         await session.commit()
         return article

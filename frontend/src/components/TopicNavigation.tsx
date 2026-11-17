@@ -11,7 +11,13 @@ import {
   DialogTrigger,
 } from "./ui/dialog";
 
-export default function TopicNavigation({ topics }: { topics: Topic[] }) {
+export default function TopicNavigation({
+  topics,
+  onNavigate,
+}: {
+  topics: Topic[];
+  onNavigate?: (search: string) => void;
+}) {
   const [params] = useSearchParams();
   const current = params.get("topic") || "";
   const [open, setOpen] = useState(false);
@@ -34,7 +40,17 @@ export default function TopicNavigation({ topics }: { topics: Topic[] }) {
     else next.delete("topic");
     return { pathname: "/", search: next.toString() ? `?${next}` : "" };
   };
-  const enter = () => {
+  const enter = (event: React.MouseEvent<HTMLAnchorElement>, id: string) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
+    onNavigate?.(destination(id).search.replace(/^\?/, ""));
     setOpen(false);
     setSearch("");
     document.documentElement.scrollTop = 0;
@@ -53,7 +69,7 @@ export default function TopicNavigation({ topics }: { topics: Topic[] }) {
           className="topic-link"
           to={destination("")}
           aria-current={!current ? "page" : undefined}
-          onClick={enter}
+          onClick={(event) => enter(event, "")}
         >
           全部方向
         </Link>
@@ -63,7 +79,7 @@ export default function TopicNavigation({ topics }: { topics: Topic[] }) {
             className="topic-link"
             to={destination(topic.id)}
             aria-current={current === topic.id ? "page" : undefined}
-            onClick={enter}
+            onClick={(event) => enter(event, topic.id)}
           >
             {topic.label}
           </Link>
@@ -104,7 +120,7 @@ export default function TopicNavigation({ topics }: { topics: Topic[] }) {
                       className="topic-link"
                       to={destination(topic.id)}
                       aria-current={current === topic.id ? "page" : undefined}
-                      onClick={enter}
+                      onClick={(event) => enter(event, topic.id)}
                     >
                       {topic.label}
                       {topic.discovery_ready === false && (

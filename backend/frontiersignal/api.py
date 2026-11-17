@@ -2,14 +2,26 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from sqlalchemy import Text, cast, func, select, text
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import joinedload
 
+from .article_reading import reading_revision, reading_state
 from .backfill import BackfillRequest, backfill_plan
+from .chinese_summaries import summary_retry_state
 from .collectors import COLLECTORS
 from .models import AnalysisAttempt, Article, ArticleLink, RawRecord, Source, TaskRun
 from .publishers import PUBLISHERS
-from .queries import article_query, article_timestamp
-from .schemas import ArticleOut, ArticlePage, SourceOut, SourcePatch, TaskOut
+from .queries import article_query, article_timestamp, article_topic
+from .read_models import article_list_columns, projected_article
+from .schemas import (
+    ArticleListOut,
+    ArticleListPage,
+    ArticleOut,
+    ArticlePage,
+    SourceOut,
+    SourcePatch,
+    TaskOut,
+)
 from .topics import TOPICS, collection_topics
 
 router = APIRouter(prefix="/api")
@@ -134,7 +146,7 @@ async def tasks(request: Request):
         ).all()
 
 
-@router.get("/articles", response_model=ArticlePage)
+@router.get("/articles", response_model=ArticlePage | ArticleListPage)
 async def articles(
     request: Request,
     page: int = Query(1, ge=1),
@@ -164,6 +176,7 @@ async def articles(
     publisher: str | None = None,
     after: datetime | None = None,
     before: datetime | None = None,
+    view: Literal["full", "list"] = "full",
 ):
     after = after.replace(tzinfo=UTC) if after and after.tzinfo is None else after
     before = before.replace(tzinfo=UTC) if before and before.tzinfo is None else before
@@ -188,9 +201,7 @@ async def articles(
         if technical is not None:
             query = query.where(Article.technical_eligible.is_(technical))
         if topic:
-            query = query.where(
-                cast(Article.technical_topics, Text).contains(f'"{topic}"', autoescape=True)
-            )
+            query = query.where(article_topic(topic))
         if content_type == "models":
             query = query.where(Article.metrics["kind"].as_string().in_(["model", "model_release"]))
         elif content_type in {"tools", "projects", "workflows"}:
@@ -221,7 +232,9 @@ async def articles(
             query = query.where(Article.source.has(Source.kind.in_(["hf_models", "hf_datasets"])))
         elif sort in {"points", "comments"}:
             query = query.where(Article.source.has(kind="hackernews"))
-        total = await session.scalar(select(func.count()).select_from(query.subquery()))
+        total = await session.scalar(
+            select(func.count()).select_from(query.with_only_columns(Article.id).subquery())
+        )
         ordering = [article_timestamp().desc(), Article.id]
         if sort == "score":
             ordering.insert(0, Article.score.desc().nulls_last())
@@ -238,9 +251,32 @@ async def articles(
         elif sort in {"downloads", "likes", "points", "comments"}:
             key = "comments_count" if sort == "comments" else sort
             ordering.insert(0, Article.metrics[key].as_integer().desc().nulls_last())
+        if view == "list":
+            page_ids = (
+                query.with_only_columns(Article.id)
+                .order_by(*ordering)
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+                .subquery()
+            )
+            rows = await session.execute(
+                select(*article_list_columns())
+                .join(page_ids, page_ids.c.id == Article.id)
+                .join(Source, Source.id == Article.source_id)
+                .order_by(*ordering)
+            )
+            return ArticleListPage(
+                items=[ArticleListOut.model_validate(projected_article(row)) for row in rows],
+                total=total,
+                page=page,
+                page_size=page_size,
+            )
         rows = (
             await session.scalars(
-                query.order_by(*ordering).offset((page - 1) * page_size).limit(page_size)
+                query.order_by(*ordering)
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+                .options(joinedload(Article.source).defer(Source.cursor, raiseload=True))
             )
         ).all()
         return ArticlePage(
@@ -251,6 +287,15 @@ async def articles(
         )
 
 
+@router.get("/articles/{article_id}/state")
+async def article_state(article_id: str, request: Request):
+    async with request.app.state.db.sessions() as session:
+        state = await reading_state(session, article_id)
+        if state is None:
+            raise HTTPException(404, "Article not found")
+        return state
+
+
 @router.get("/articles/{article_id}")
 async def article(article_id: str, request: Request):
     async with request.app.state.db.sessions() as session:
@@ -258,6 +303,7 @@ async def article(article_id: str, request: Request):
         if not row:
             raise HTTPException(404, "Article not found")
         data = ArticleOut.model_validate(row).model_dump()
+        data["reading_revision"] = reading_revision(row)
         data["raw_versions"] = await session.scalar(
             select(func.count()).select_from(RawRecord).where(RawRecord.article_id == row.id)
         )
@@ -283,6 +329,7 @@ async def article(article_id: str, request: Request):
                 }
             )
         data["related"] = related
+        data["summary_processing"] = await summary_retry_state(session, row)
         attempts = (
             await session.scalars(
                 select(AnalysisAttempt)
@@ -297,6 +344,10 @@ async def article(article_id: str, request: Request):
                 "status": a.status,
                 "model": a.model,
                 "error": a.error,
+                "error_code": a.error_code,
+                "http_status": a.http_status,
+                "retryable": a.retryable,
+                "validation_errors": a.validation_errors,
                 "created_at": a.created_at,
                 "input_tokens": a.input_tokens,
                 "output_tokens": a.output_tokens,

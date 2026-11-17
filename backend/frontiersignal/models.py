@@ -109,6 +109,10 @@ class Article(Base):
     analyzed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     analysis_error: Mapped[str | None] = mapped_column(Text)
     analysis_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    analysis_retry_limit: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
+    analysis_in_progress: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
     retry_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     embedding_error: Mapped[str | None] = mapped_column(Text)
     metrics: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -166,6 +170,10 @@ class AnalysisAttempt(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     error: Mapped[str | None] = mapped_column(Text)
+    error_code: Mapped[str | None] = mapped_column(String(40))
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    retryable: Mapped[bool | None] = mapped_column(Boolean)
+    validation_errors: Mapped[list | None] = mapped_column(JSON)
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     result: Mapped[dict | None] = mapped_column(JSON)
@@ -216,6 +224,21 @@ class Repository(Base):
     tracked: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     latest_release: Mapped[dict | None] = mapped_column(JSON)
     star_history: Mapped[dict | None] = mapped_column(JSON)
+
+
+class RepositoryTracking(Base):
+    __tablename__ = "repository_tracking"
+    # A fixed repository can fail before it has a Repository or Article row.
+    full_name: Mapped[str] = mapped_column(String(250), primary_key=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_success_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    next_attempt_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sampling_tier: Mapped[str] = mapped_column(String(20), default="library")
+    error_code: Mapped[str | None] = mapped_column(String(40))
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    error_stage: Mapped[str | None] = mapped_column(String(40))
 
 
 class StarSnapshot(Base):

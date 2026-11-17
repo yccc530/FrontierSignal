@@ -21,6 +21,21 @@ jobs:
     timeout-minutes: 15
     env:
       FS_SCHEDULER_ENABLED: "false"
+      FS_DATABASE_URL: postgresql+psycopg://frontiersignal:fixture@127.0.0.1:5432/frontiersignal
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: frontiersignal
+          POSTGRES_DB: frontiersignal
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U frontiersignal -d frontiersignal"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -39,6 +54,8 @@ jobs:
         run: uv run --no-sync ruff check backend tests scripts
       - name: Run backend unit tests
         run: uv run --no-sync pytest -q
+      - name: Verify PostgreSQL migrations, queries and failure handling
+        run: uv run --no-sync python scripts/integration_db.py
 
   frontend:
     name: Frontend tests and build

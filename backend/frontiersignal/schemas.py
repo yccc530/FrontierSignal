@@ -31,6 +31,12 @@ class SourcePatch(BaseModel):
     discovery_topics: list[str] | None = Field(None, min_length=1, max_length=len(TOPICS))
 
 
+class ArticleFlagsOut(BaseModel):
+    id: str
+    is_read: bool
+    is_favorite: bool
+
+
 class ArticleOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
@@ -66,6 +72,44 @@ class ArticleOut(BaseModel):
 
 class ArticlePage(BaseModel):
     items: list[ArticleOut]
+    total: int
+    page: int
+    page_size: int
+
+
+class SourceListOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    name: str
+    kind: str
+    trust: str
+
+
+class ArticleListOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    source_id: str
+    source: SourceListOut
+    title: str | None
+    title_zh: str | None
+    summary_zh: str | None
+    original_url: str | None
+    author: str | None
+    published_at: datetime | None
+    source_updated_at: datetime | None
+    collected_at: datetime
+    status: str
+    analysis_error: str | None
+    is_read: bool
+    is_favorite: bool
+    category: str | None
+    score: int | None
+    technical_topics: list[str]
+    metrics: dict
+
+
+class ArticleListPage(BaseModel):
+    items: list[ArticleListOut]
     total: int
     page: int
     page_size: int

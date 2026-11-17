@@ -1,10 +1,10 @@
 import asyncio
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, select, update
 
-from .chinese_summaries import has_chinese_summary, load_summary_policy, summary_ready
+from .chinese_summaries import load_summary_policy, summary_pending
 from .llm import PROMPT_VERSION, AnalysisResult, LLMProvider, ProviderError
 from .models import AnalysisAttempt, Article, Category, RecommendationView, now
 from .normalizer import digest
@@ -38,12 +38,7 @@ class AnalysisPipeline:
         async with self.db.sessions() as session:
             policy = await load_summary_policy(session)
             if policy.all_content:
-                query = select(Article.id).where(
-                    ~summary_ready(),
-                    Article.status.in_(["pending", "failed", "filtered", "analyzed"]),
-                    Article.analysis_attempts < 3,
-                    or_(Article.retry_at.is_(None), Article.retry_at <= now()),
-                )
+                query = select(Article.id).where(summary_pending(policy))
                 shown = (
                     select(func.max(RecommendationView.last_shown_at))
                     .where(RecommendationView.article_id == Article.id)
@@ -79,19 +74,7 @@ class AnalysisPipeline:
                 (
                     await session.scalars(
                         select(Article.id)
-                        .where(
-                            ~summary_ready(),
-                            or_(
-                                Article.status == "pending",
-                                (Article.status == "failed") & (Article.analysis_attempts < 3),
-                            ),
-                            or_(Article.retry_at.is_(None), Article.retry_at <= now()),
-                            or_(
-                                Article.metrics["analysis_deferred_hash"].as_string().is_(None),
-                                Article.metrics["analysis_deferred_hash"].as_string()
-                                != Article.content_hash,
-                            ),
-                        )
+                        .where(summary_pending(policy))
                         .order_by(
                             case(
                                 (
@@ -115,8 +98,8 @@ class AnalysisPipeline:
             if not article:
                 raise LookupError("Article not found")
             policy = await load_summary_policy(session)
-            if has_chinese_summary(article) or (
-                article.status in {"analyzed", "filtered"} and not policy.all_content
+            if not await session.scalar(
+                select(Article.id).where(Article.id == article_id, summary_pending(policy))
             ):
                 return "skipped"
             categories = {c.id: c.label for c in (await session.scalars(select(Category))).all()}
@@ -188,17 +171,36 @@ class AnalysisPipeline:
                     return await self._publish(
                         session, article, result, request_hash, preserved_status
                     )
+            claimed = await session.scalar(
+                update(Article)
+                .where(
+                    Article.id == article_id,
+                    Article.content_hash == content_hash,
+                    summary_pending(policy),
+                )
+                .values(
+                    analysis_in_progress=True,
+                    analysis_attempts=Article.analysis_attempts + 1,
+                    status=preserved_status or "processing",
+                    analysis_error=None,
+                )
+                .returning(Article.id)
+                .execution_options(synchronize_session=False)
+            )
+            if not claimed:
+                return "skipped"
+            await session.refresh(article)
             article.metrics = {
                 key: value
                 for key, value in article.metrics.items()
                 if key != "chinese_summary_reuse"
             }
-            if not preserved_status:
-                article.status = "processing"
-            article.analysis_error = None
-            article.analysis_attempts += 1
             await session.commit()
             for retry in range(self.settings.llm_max_retries + 1):
+                if retry:
+                    await session.refresh(article)
+                    if article.content_hash != content_hash:
+                        return "stale"
                 attempt = AnalysisAttempt(
                     article_id=article.id,
                     content_hash=content_hash,
@@ -246,6 +248,19 @@ class AnalysisPipeline:
                     return outcome
                 except ProviderError as exc:
                     attempt.status, attempt.error, attempt.finished_at = "failed", str(exc), now()
+                    attempt.error_code, attempt.http_status = exc.code, exc.http_status
+                    attempt.retryable, attempt.validation_errors = (
+                        exc.retryable,
+                        exc.validation_errors,
+                    )
+                    attempt.input_tokens, attempt.output_tokens = (
+                        exc.input_tokens,
+                        exc.output_tokens,
+                    )
+                    await session.refresh(article)
+                    if article.content_hash != content_hash:
+                        await session.commit()
+                        return "stale"
                     await session.commit()
                     if not exc.retryable or retry == self.settings.llm_max_retries:
                         await session.refresh(article)
@@ -254,11 +269,18 @@ class AnalysisPipeline:
                                 preserved_status or "failed",
                                 str(exc),
                             )
-                            article.retry_at = now() + timedelta(
-                                minutes=min(60, 2**article.analysis_attempts)
+                            article.analysis_in_progress = False
+                            at = now()
+                            delay = max(
+                                exc.delay, 60 * min(60, 2 ** min(article.analysis_attempts, 6))
                             )
+                            # Leave room for the database session's local timezone conversion.
+                            available = (
+                                datetime.max.replace(tzinfo=UTC) - at
+                            ).total_seconds() - 86400
+                            article.retry_at = at + timedelta(seconds=min(delay, available))
                             if not exc.retryable:
-                                article.analysis_attempts = max(3, article.analysis_attempts)
+                                article.analysis_retry_limit = article.analysis_attempts
                         await session.commit()
                         return "failed"
                     await asyncio.sleep(max(exc.delay, min(8, 2**retry)))
@@ -275,6 +297,7 @@ class AnalysisPipeline:
             )
         article.analysis_model, article.analysis_hash = self.settings.llm_model, request_hash
         article.analyzed_at, article.retry_at, article.analysis_error = now(), None, None
+        article.analysis_in_progress = False
         article.status = preserved_status or ("analyzed" if result.is_ai_related else "filtered")
         await link_related(session, article)
         await session.commit()

@@ -1,5 +1,5 @@
 import { ArrowUpRight } from "lucide-react";
-import type { Article } from "../lib/api";
+import type { ArticleMetrics } from "../lib/api";
 
 const labels: Record<string, string> = {
   purpose: "用途",
@@ -18,7 +18,11 @@ export default function ContentFacts({
   article,
   detailed = false,
 }: {
-  article: Article;
+  article: {
+    metrics: Pick<ArticleMetrics, "research" | "references"> & {
+      resource?: Partial<NonNullable<ArticleMetrics["resource"]>>;
+    };
+  };
   detailed?: boolean;
 }) {
   const resource = article.metrics.resource;

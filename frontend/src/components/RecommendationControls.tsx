@@ -22,7 +22,8 @@ export default function RecommendationControls({
 }) {
   const query = useQuery({
     queryKey: ["recommendation-policy"],
-    queryFn: () => api<RecommendationPolicy>("/recommendation-policy"),
+    queryFn: ({ signal }) =>
+      api<RecommendationPolicy>("/recommendation-policy", { signal }),
   });
   const [draft, setDraft] = useState<RecommendationPolicy | null>(null);
   useEffect(() => {

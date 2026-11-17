@@ -41,3 +41,37 @@ export function displayError(message: string): string {
     message = message.replaceAll(original, translation);
   return message;
 }
+
+export const trackingErrors: Record<string, string> = {
+  rate_limit: "共享额度冷却",
+  not_found: "仓库不可用或无访问权限",
+  authentication: "凭据无效",
+  forbidden: "访问被拒绝",
+  http: "上游 HTTP 错误",
+  network: "网络请求失败",
+  invalid_response: "响应格式异常",
+  interrupted: "跟踪中断",
+  unexpected: "跟踪异常",
+};
+
+export function validationDiagnostic(field: string, code: string): string {
+  const fields: Record<string, string> = {
+    title_zh: "中文标题",
+    summary_zh: "中文摘要",
+    category: "分类",
+    tags: "标签",
+    score: "关注度",
+    evidence: "证据说明",
+    is_ai_related: "AI 相关性",
+    $: "响应内容",
+    "<extra>": "额外字段",
+  };
+  const codes: Record<string, string> = {
+    chinese_required: "须包含中文",
+    unknown_category: "分类不在配置范围内",
+    json_invalid: "JSON 格式无效",
+    missing: "字段缺失",
+    extra_forbidden: "不允许的字段",
+  };
+  return `${fields[field] || field}：${codes[code] || code}`;
+}

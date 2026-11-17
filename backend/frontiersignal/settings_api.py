@@ -6,9 +6,14 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from .chinese_summaries import ChineseSummaryPolicy, summary_coverage, summary_ready
+from .chinese_summaries import (
+    ChineseSummaryPolicy,
+    load_summary_policy,
+    requeue_summaries,
+    summary_coverage,
+)
 from .config import PROJECT_ROOT, Settings
-from .models import AnalysisAttempt, Article, Category, TaskRun, WorkbenchState, now
+from .models import Category, TaskRun, WorkbenchState, now
 
 router = APIRouter(prefix="/api")
 
@@ -72,38 +77,19 @@ class SummaryRetry(BaseModel):
 @router.post("/chinese-summaries/retry")
 async def retry_chinese_summaries(value: SummaryRetry, request: Request):
     async with request.app.state.tasks.lock, request.app.state.db.sessions() as session:
-        running = (
-            select(AnalysisAttempt.id)
-            .where(AnalysisAttempt.article_id == Article.id, AnalysisAttempt.status == "running")
-            .exists()
-        )
-        rows = (
-            await session.scalars(
-                select(Article)
-                .where(
-                    ~summary_ready(),
-                    Article.analysis_attempts >= 3,
-                    Article.status != "processing",
-                    ~running,
-                )
-                .order_by(
-                    Article.technical_eligible.desc(), Article.collected_at.desc(), Article.id
-                )
-                .limit(value.limit)
-            )
-        ).all()
-        for article in rows:
-            article.analysis_attempts, article.retry_at, article.analysis_error = 0, None, None
+        policy = await load_summary_policy(session)
+        ids = await requeue_summaries(session, policy, value.limit)
         run = TaskRun(
             kind="summary_retry",
             status="success",
-            updated=len(rows),
+            updated=len(ids),
+            details={"rounds_per_article": 1, "policy": policy.model_dump()},
             started_at=now(),
             finished_at=now(),
         )
         session.add(run)
         await session.commit()
-        return {"queued": len(rows), "limit": value.limit, "task_id": run.id}
+        return {"queued": len(ids), "limit": value.limit, "task_id": run.id}
 
 
 @router.patch("/settings")
