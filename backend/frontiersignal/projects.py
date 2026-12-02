@@ -8,6 +8,9 @@ from .github_catalog import FIXED_REPOSITORIES
 from .models import Article, Repository, RepositoryTracking, StarSnapshot
 from .repository_tracking import sampling_tier, tracking_name_expression
 
+SNAPSHOT_FRESH_HOURS = 6
+SNAPSHOT_TOLERANCE_HOURS = {1: 1, 6: 2, 24: 6, 168: 12}
+
 
 def parse_time(value: str | datetime | None) -> datetime | None:
     if value is None:
@@ -146,14 +149,14 @@ def snapshot_growth(snapshots: list, at: datetime, hours: int) -> dict:
     if not valid:
         return empty
     latest = valid[-1]
-    if at - latest.observed_at > timedelta(hours=6):
+    if at - latest.observed_at > timedelta(hours=SNAPSHOT_FRESH_HOURS):
         return {
             **empty,
             "observed_at": latest.observed_at,
             "reason": "最新快照已超过 6 小时，等待刷新",
         }
     target = latest.observed_at - timedelta(hours=hours)
-    tolerance = timedelta(hours={1: 1, 6: 2, 24: 6, 168: 12}[hours])
+    tolerance = timedelta(hours=SNAPSHOT_TOLERANCE_HOURS[hours])
     baseline = next(
         (row for row in reversed(valid) if target - tolerance <= row.observed_at <= target), None
     )

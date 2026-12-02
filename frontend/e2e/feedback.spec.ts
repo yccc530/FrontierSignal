@@ -45,7 +45,7 @@ test("recommendation topics and project scope use local motion without page tran
 }) => {
   const fixture = await interactionFixture(page);
   await observe(page);
-  await page.goto("/#/");
+  await page.goto("/#/?view=curated");
   await page.getByRole("tab", { name: /^论文/ }).click();
   await expect.poll(async () => (await entries(page, "tab")).length).toBe(1);
   await page

@@ -50,6 +50,14 @@ PostgreSQL advisory lock 防止多个 worker 同时调度；重启时将未完�
 
 ## 数据表与边界
 
+个人研究数据独立保存在 `research_views`、`research_collections`、`research_collection_items`、`research_annotations`、`research_tags` 与 `research_reports`。项目统一使用关联的文章 ID。专题关系、个人笔记和个人标签有独立生命周期。专题删除时报告进入全部报告列表。
+
+`research_evidence.py` 批量读取所选资料的类型字段、笔记和 Stars 观测。报告提交在 PostgreSQL 可重复读事务中保存有界输入、原阅读版本和输入 SHA-256。FastAPI 管理任务状态、取消和按次用量。Node 子进程运行 `report-worker/report.mjs` 的 Mastra 步骤，读取资料，校验固定输入，整理证据，按侧重点对照字段，再编排汇编或请求模型生成带引用的结论。工作流通过本机管道与 Python 通信，模型请求复用现有服务适配器。服务重启将中断报告记录为失败，显式重试复用已保存输入。
+
+关注任务复用列表谓词与项目候选池。`research_watches` 保存匹配基线、时区和检查时间，`research_inbox` 按资料、变化类型和版本去重。`research_editions` 固定完整正文，`research_clips` 保存 Unicode 字符位置、个人解释与立场。
+
+工作台通过 `report-drafts` 提交 Mastra 整理任务，`research_report_reviews` 保存候选、选择和乐观锁版本。人工确认后另一次 Mastra 运行只使用被确认的输入。`research_report_revisions` 在生成和编辑事务中追加正文与引用。旧版直接生成接口继续服务既有客户端。引用检查比较所引字段或原段，采纳前核对当前指纹。历史报告自迁移时保存的正文起建立 V1。
+
 `sources` 保存配置、条件请求游标和最近状态；`articles` 保存标准化内容与当前分析；
 `raw_records` 按 payload 哈希保存版本；`task_runs` 保存任务；`analysis_attempts`
 保存每次模型调用的状态、输入指纹、模型、结果与可用 token usage；`categories` 为可配置分类；

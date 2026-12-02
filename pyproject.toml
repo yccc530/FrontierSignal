@@ -10,6 +10,7 @@ dependencies = [
   "aiohttp>=3.12,<4", "httpx>=0.28,<1", "beautifulsoup4>=4.13,<5",
   "simhash==2.1.2", "pgvector>=0.4,<1", "platformdirs>=4,<5",
   "protego>=0.4,<1",
+  "ctranslate2==4.6.3", "sentencepiece==0.2.1", "langdetect==1.0.9",
 ]
 
 [dependency-groups]

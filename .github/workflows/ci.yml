@@ -50,6 +50,14 @@ jobs:
           cache-dependency-glob: uv.lock
       - name: Install locked Python dependencies
         run: uv sync --locked --group dev
+      - name: Set up report workflow runtime
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: report-worker/package-lock.json
+      - name: Install report workflow dependencies
+        run: npm --prefix report-worker ci --ignore-scripts --no-audit --no-fund
       - name: Lint Python
         run: uv run --no-sync ruff check backend tests scripts
       - name: Run backend unit tests

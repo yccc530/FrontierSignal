@@ -1,0 +1,7 @@
+{
+  "name": "frontiersignal-report-workflow",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13.0" },
+  "dependencies": { "@mastra/core": "1.85.0", "zod": "^4.3.6" }
+}

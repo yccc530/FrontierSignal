@@ -351,6 +351,7 @@ export default function WorkspaceOverlays({
           {current?.kind === "reader" ? (
             <ReaderContent
               id={current.id}
+              sequence={current.owner?.sequence}
               active={!!overlay}
               onRead={rememberReading}
               onMissing={removeRecent}

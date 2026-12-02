@@ -13,7 +13,7 @@ from .queries import activity_timestamp, article_topic
 from .read_models import article_candidate_query, list_articles, projected_article
 from .recommendation_state import exposure_state, load_policy
 from .repository_tracking import sampling_tier, tracking_key, tracking_view
-from .schemas import ArticleOut
+from .schemas import ArticleOut, BriefPreview
 from .similarity import distinct_model_ids
 from .topics import public_topics
 
@@ -67,6 +67,9 @@ def project_view(repository, article, snapshots, at, interests):
         "name": repository.full_name,
         "description": repository.description,
         "summary_zh": article.summary_zh,
+        "local_brief": BriefPreview.model_validate(article.local_brief).model_dump()
+        if getattr(article, "local_brief", None)
+        else None,
         "analysis_status": article.status,
         "analysis_error": article.analysis_error,
         "url": repository.url,
@@ -99,7 +102,7 @@ def project_view(repository, article, snapshots, at, interests):
     }
 
 
-async def ranked_projects(session, at, interests, topic=None, q=""):
+async def ranked_projects(session, at, interests, topic=None, q="", *, read=None, favorite=None):
     repository_fields = (
         "id",
         "full_name",
@@ -126,6 +129,7 @@ async def ranked_projects(session, at, interests, topic=None, q=""):
             *[getattr(Repository, key).label("repo__" + key) for key in repository_fields],
             Article.id,
             Article.summary_zh,
+            Article.local_brief,
             Article.status,
             Article.analysis_error,
             Article.technical_score,
@@ -152,6 +156,10 @@ async def ranked_projects(session, at, interests, topic=None, q=""):
             ),
         )
     )
+    if read is not None:
+        query = query.where(Article.is_read.is_(read))
+    if favorite is not None:
+        query = query.where(Article.is_favorite.is_(favorite))
     if topic:
         query = query.where(article_topic(topic))
     if q.strip():
@@ -596,3 +604,11 @@ async def recommendation_dashboard(session, at, interests, topic=None, view="ful
             "sections": candidate_coverage,
         },
     }
+
+
+def project_pool(items, pool):
+    if pool == "infrastructure":
+        return [row for row in items if row["infrastructure"]]
+    if pool in ("rising", "new"):
+        return [row for row in items if row["momentum"][f"is_{pool}"]]
+    return items

@@ -51,6 +51,7 @@ async def ingest(session: AsyncSession, source: Source, item: RawItem) -> tuple[
         article.content_hash = values["content_hash"]
         article.fingerprint = values["fingerprint"]
         article.title_zh = article.summary_zh = article.category = article.score = None
+        article.local_brief = None
         article.tags = article.is_ai_related = article.evidence = None
         article.analysis_hash = article.analysis_error = article.retry_at = None
         article.analysis_attempts = 0
@@ -112,6 +113,14 @@ async def ingest(session: AsyncSession, source: Source, item: RawItem) -> tuple[
                 if previous.get(key) is not None:
                     incoming[key] = previous[key]
         updated_metrics = {**(article.metrics or {}), **item.metrics}
+        brief = article.local_brief or {}
+        if (
+            brief.get("kind") in {"record", "comment"}
+            and brief.get("text") == article.summary_zh
+            and updated_metrics.get("comments_sample")
+            != (article.metrics or {}).get("comments_sample")
+        ):
+            article.local_brief = {**brief, "version": "local-summary/refresh"}
         if updated_metrics != article.metrics:
             article.updated_at = now()
         article.metrics = updated_metrics

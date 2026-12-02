@@ -288,6 +288,7 @@ class AnalysisPipeline:
 
     async def _publish(self, session, article, result, request_hash, preserved_status):
         article.title_zh, article.summary_zh = result.title_zh, result.summary_zh
+        article.local_brief = None
         if not preserved_status:
             article.category, article.tags = result.category, result.tags
             article.score, article.is_ai_related, article.evidence = (

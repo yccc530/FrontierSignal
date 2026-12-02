@@ -14,15 +14,30 @@ async def load_summary_policy(session):
     return ChineseSummaryPolicy.model_validate(saved.value if saved else {})
 
 
+def published_local_summary():
+    return and_(
+        func.coalesce(Article.local_brief["version"].as_string(), "").startswith("local-summary/"),
+        func.coalesce(Article.local_brief["text"].as_string() == Article.summary_zh, False),
+    )
+
+
 def summary_ready():
     return and_(
+        ~published_local_summary(),
         func.length(func.trim(func.coalesce(Article.title_zh, ""))) > 0,
         func.length(func.trim(func.coalesce(Article.summary_zh, ""))) > 0,
     )
 
 
 def has_chinese_summary(article):
-    return bool((article.title_zh or "").strip() and (article.summary_zh or "").strip())
+    brief = getattr(article, "local_brief", None) or {}
+    local = (
+        brief.get("version", "").startswith("local-summary/")
+        and brief.get("text") == article.summary_zh
+    )
+    return bool(
+        not local and (article.title_zh or "").strip() and (article.summary_zh or "").strip()
+    )
 
 
 def summary_running():

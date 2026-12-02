@@ -88,12 +88,12 @@ test("fixture: Chinese summaries persist, placeholders stay honest and policy wr
       return route.fulfill({ json: {} });
     return route.continue();
   });
-  await page.goto("/");
+  await page.goto("/#/?view=curated");
   await expect(
     page.getByText("Original paper title", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText("中文摘要待生成，原文已保留。", { exact: true }),
+    page.getByText("暂无中文摘要，可查看原文。", { exact: true }),
   ).toHaveCount(2);
   await expect(page.getByText(article.body, { exact: true })).toHaveCount(0);
   await expect(
@@ -131,7 +131,7 @@ test("fixture: Chinese summaries persist, placeholders stay honest and policy wr
   recommendation.article.title_zh = "论文中文标题";
   recommendation.article.summary_zh = "基于来源内容保存的中文摘要。";
   project.summary_zh = "已保存的项目中文简介。";
-  await page.goto("/");
+  await page.goto("/#/?view=curated");
   await expect(page.getByText("论文中文标题", { exact: true })).toBeVisible();
   await expect(
     page.getByText("基于来源内容保存的中文摘要。", { exact: true }),

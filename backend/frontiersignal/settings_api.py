@@ -54,7 +54,16 @@ async def read_settings(request: Request):
 @router.get("/chinese-summaries")
 async def chinese_summaries(request: Request):
     async with request.app.state.db.sessions() as session:
-        return await summary_coverage(session, request.app.state.settings)
+        data = await summary_coverage(session, request.app.state.settings)
+        data["local"] = await request.app.state.briefs.coverage(session)
+        return data
+
+
+@router.post("/chinese-summaries/prepare", status_code=202)
+async def prepare_local_briefs(request: Request):
+    if not request.app.state.briefs.start():
+        raise HTTPException(409, "请先安装本地英译中语言包")
+    return {"accepted": True}
 
 
 @router.patch("/chinese-summaries")

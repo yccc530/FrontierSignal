@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams, Link } from "react-router-dom";
 import {
@@ -19,6 +25,8 @@ import { useArticlePatch, useFlaggedQuery } from "../lib/articleFlags";
 import { Empty, ErrorNotice, IconButton } from "../components/common";
 import { ProjectHistory, ProjectItem } from "../components/Intelligence";
 import ArticleDetail from "../components/ArticleDetail";
+import { BatchBar, Pick, SavedViews } from "../components/ResearchTools";
+import { listParams, useSelection } from "../lib/research";
 
 export default function Projects() {
   const visible = useVisible(),
@@ -29,6 +37,8 @@ export default function Projects() {
     pendingParams.current = params;
   }, [params]);
   const [draft, setDraft] = useState(params.get("q") || "");
+  const searchTerm = params.get("q") || "";
+  useEffect(() => setDraft(searchTerm), [searchTerm]);
   const [selected, setSelected] = useState<string | null>(null);
   const [history, setHistory] = useState<Project | null>(null);
   const collect = useAction();
@@ -42,7 +52,7 @@ export default function Projects() {
         ? "updated"
         : "stars"
       : params.get("sort") || "recommended";
-  const query = new URLSearchParams(params);
+  const query = listParams(params);
   if (pool === "infrastructure") query.set("sort", sort);
   query.set("page", String(page));
   query.set("page_size", "12");
@@ -66,6 +76,32 @@ export default function Projects() {
     queryKey: ["topics"],
     queryFn: ({ signal }) => api<Topic[]>("/topics", { signal }),
   });
+  const selection = useSelection(
+    projects.isPlaceholderData || projects.isError
+      ? []
+      : projects.data?.items.map((p) => p.article_id) || [],
+  );
+  useEffect(() => {
+    if (!projects.data || projects.isPlaceholderData || projects.isFetching)
+      return;
+    const last = Math.max(1, Math.ceil(projects.data.total / 12));
+    if (page > last)
+      setParams(
+        (previous) => {
+          const next = new URLSearchParams(previous);
+          next.set("page", String(last));
+          next.delete("sel");
+          return next;
+        },
+        { replace: true },
+      );
+  }, [
+    page,
+    projects.data,
+    projects.isPlaceholderData,
+    projects.isFetching,
+    setParams,
+  ]);
   const motion = useResultMotion(
     params.toString(),
     !!projects.data && !projects.isPlaceholderData,
@@ -74,6 +110,7 @@ export default function Projects() {
   const change = (key: string, value: string) => {
     // Keep rapid filter changes together while the router is still rendering.
     const next = new URLSearchParams(pendingParams.current);
+    next.delete("sel");
     value ? next.set(key, value) : next.delete(key);
     if (key !== "page") next.delete("page");
     pendingParams.current = next;
@@ -186,7 +223,32 @@ export default function Projects() {
           <option value="stars">累计 Stars</option>
           <option value="updated">最近代码更新</option>
         </select>
+        <select
+          aria-label="项目阅读状态"
+          value={params.get("read") || ""}
+          onChange={(e) => change("read", e.target.value)}
+        >
+          <option value="">全部阅读状态</option>
+          <option value="false">未读</option>
+          <option value="true">已读</option>
+        </select>
+        <select
+          aria-label="项目收藏状态"
+          value={params.get("favorite") || ""}
+          onChange={(e) => change("favorite", e.target.value)}
+        >
+          <option value="">全部收藏状态</option>
+          <option value="true">已收藏</option>
+          <option value="false">未收藏</option>
+        </select>
       </div>
+      <SavedViews
+        scope="projects"
+        labels={Object.fromEntries(
+          (topics.data || []).map((t) => [t.id, t.label]),
+        )}
+      />
+      <BatchBar selection={selection} />
       <div ref={motion.ref} aria-busy={projects.isFetching}>
         {projects.isPending ? (
           <Empty title="正在读取项目" busy />
@@ -196,6 +258,13 @@ export default function Projects() {
               <ProjectItem
                 key={project.id}
                 project={project}
+                pick={
+                  <Pick
+                    selection={selection}
+                    id={project.article_id}
+                    title={project.name}
+                  />
+                }
                 topics={topics.data || []}
                 onOpen={open}
                 onHistory={setHistory}

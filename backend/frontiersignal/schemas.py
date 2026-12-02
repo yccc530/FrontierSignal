@@ -37,6 +37,17 @@ class ArticleFlagsOut(BaseModel):
     is_favorite: bool
 
 
+class BriefPreview(BaseModel):
+    kind: str
+    text: str | None
+
+
+class BriefDetail(BriefPreview):
+    reason: str | None = None
+    passages: list[str]
+    engine: str | None
+
+
 class ArticleOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
@@ -54,6 +65,7 @@ class ArticleOut(BaseModel):
     is_favorite: bool
     title_zh: str | None
     summary_zh: str | None
+    local_brief: BriefDetail | None = None
     category: str | None
     tags: list[str] | None
     score: int | None
@@ -93,6 +105,7 @@ class ArticleListOut(BaseModel):
     title: str | None
     title_zh: str | None
     summary_zh: str | None
+    local_brief: BriefPreview | None = None
     original_url: str | None
     author: str | None
     published_at: datetime | None

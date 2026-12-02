@@ -10,6 +10,8 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
   Bookmark,
   Check,
   CheckCheck,
@@ -26,13 +28,15 @@ import {
 } from "../lib/api";
 import { useArticlePatch, useFlaggedQuery } from "../lib/articleFlags";
 import { OverlayContext } from "../lib/overlayContext";
-import { useVisible } from "../lib/interaction";
+import { readLocal, useVisible, writeLocal } from "../lib/interaction";
 import { useLocalMotion, useResultMotion } from "../lib/contentMotion";
 import FeedbackButton from "./FeedbackButton";
 import ModelFacts from "./ModelFacts";
 import ContentFacts from "./ContentFacts";
+import { ReaderNotes } from "./ResearchLibrary";
+import { OriginalText } from "./ResearchClips";
 import { displayError, validationDiagnostic } from "../lib/messages";
-import { summaryText } from "../lib/chineseSummary";
+import { briefLabels, summaryText } from "../lib/chineseSummary";
 import { useAction, useCategories, useSettings } from "../lib/hooks";
 import { Metrics } from "./Intelligence";
 import {
@@ -65,10 +69,12 @@ export default function ArticleDetail({
   id,
   onClose,
   onSelect,
+  sequence,
 }: {
   id: string | null;
   onClose: () => void;
   onSelect: (id: string) => void;
+  sequence?: string[];
 }) {
   const host = useContext(OverlayContext);
   const owner = useId();
@@ -81,11 +87,12 @@ export default function ArticleDetail({
     if (id)
       host.read(id, {
         owner,
+        sequence,
         select: (next) => callbacks.current.onSelect(next),
         close: () => callbacks.current.onClose(),
       });
     else host.close(owner);
-  }, [host, id, owner]);
+  }, [host, id, owner, sequence]);
   useEffect(() => () => host?.close(owner), [host, owner]);
   if (host) return null;
   return (
@@ -100,6 +107,7 @@ export default function ArticleDetail({
           <ReaderContent
             id={lastId.current}
             active={!!id}
+            sequence={sequence}
             onSelect={onSelect}
           />
         )}
@@ -112,6 +120,7 @@ type ReadingProps = {
   id: string;
   onSelect: (id: string) => void;
   active?: boolean;
+  sequence?: string[];
   onRead?: (id: string, title: string) => void;
   onMissing?: (id: string) => void;
 };
@@ -151,6 +160,7 @@ export function ArticleReading({
   onRead,
   onMissing,
   onReady,
+  sequence,
 }: ReadingProps & { onReady?: () => void }) {
   const client = useQueryClient();
   const visible = useVisible();
@@ -160,6 +170,9 @@ export function ArticleReading({
   const refresh = useRef(0);
   const motion = useLocalMotion();
   const [snapshot, setSnapshot] = useState<Detail | null>(null);
+  const [original, setOriginal] = useState(
+    () => readLocal("frontiersignal.readerOriginal") === true,
+  );
   const [showRaw, setShowRaw] = useState(false);
   const [copied, setCopied] = useState(false),
     [copying, setCopying] = useState(false);
@@ -262,7 +275,9 @@ export function ArticleReading({
       title:
         (snapshot?.title_zh || snapshot?.title) !==
         (result.data.title_zh || result.data.title),
-      summary: snapshot?.summary_zh !== result.data.summary_zh,
+      summary:
+        (snapshot?.summary_zh || snapshot?.local_brief?.text) !==
+        (result.data.summary_zh || result.data.local_brief?.text),
     };
     setSnapshot(result.data);
     await Promise.all([
@@ -270,6 +285,17 @@ export function ArticleReading({
       client.invalidateQueries({ queryKey: ["raw", id] }),
     ]);
   };
+  const position = sequence?.indexOf(id) ?? -1;
+  const originalText = article && (
+    <OriginalText
+      direct={original}
+      id={article.id}
+      revision={article.reading_revision}
+      title={article.title}
+      body={article.body}
+      author={article.author}
+    />
+  );
   return (
     <>
       <DialogHeader>
@@ -280,6 +306,46 @@ export function ArticleReading({
           {article ? sourceLabel(article.source.name) : "正在读取内容"}
         </DialogDescription>
       </DialogHeader>
+      <div className="reader-bar">
+        <div className="stream-scopes" role="group" aria-label="阅读视图">
+          {[false, true].map((mode) => (
+            <button
+              key={String(mode)}
+              aria-pressed={original === mode}
+              onClick={() => {
+                setOriginal(mode);
+                setShowRaw(false);
+                writeLocal("frontiersignal.readerOriginal", mode);
+              }}
+            >
+              {mode ? "原文" : "概览"}
+            </button>
+          ))}
+        </div>
+        {sequence && position >= 0 && (
+          <nav className="reader-sequence" aria-label="列表连续阅读">
+            <button
+              className="text-button"
+              disabled={position === 0}
+              onClick={() => onSelect(sequence[position - 1])}
+            >
+              <ChevronLeft size={16} />
+              上一篇
+            </button>
+            <span>
+              {position + 1} / {sequence.length}
+            </span>
+            <button
+              className="text-button"
+              disabled={position === sequence.length - 1}
+              onClick={() => onSelect(sequence[position + 1])}
+            >
+              下一篇
+              <ChevronRight size={16} />
+            </button>
+          </nav>
+        )}
+      </div>
       <div className="reading-update" role="status">
         {hasUpdate ? (
           <>
@@ -314,7 +380,22 @@ export function ArticleReading({
       {!article && !query.isError ? (
         <Empty title="正在读取内容" busy />
       ) : (
-        article && (
+        article &&
+        (original ? (
+          <div className="detail-scroll reader-prose" key="original">
+            {article.original_url && (
+              <a
+                className="external-button"
+                href={article.original_url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                打开来源网站 <ArrowUpRight size={14} />
+              </a>
+            )}
+            {originalText}
+          </div>
+        ) : (
           <div className="detail-scroll">
             <div className="detail-meta">
               <SourceMark
@@ -484,37 +565,77 @@ export function ArticleReading({
                   {dateTime(article.summary_processing.next_attempt_at)}
                 </p>
               )}
-            {article.summary_zh && (
-              <section className="detail-section">
-                <div className="section-label">
-                  中文摘要
-                  <span>
-                    {article.score !== null && `关注度 ${article.score}`}
-                  </span>
-                </div>
-                <p ref={summary} className="summary-text">
-                  {article.summary_zh}
-                </p>
-                <div className="tag-list">
-                  {article.category && (
-                    <span className="subtle-tag category-tag">
-                      {categories.data?.find((c) => c.id === article.category)
-                        ?.label || article.category}
+            {article.summary_zh &&
+              article.local_brief?.text !== article.summary_zh && (
+                <section className="detail-section">
+                  <div className="section-label">
+                    中文摘要
+                    <span>
+                      {article.score !== null && `关注度 ${article.score}`}
                     </span>
+                  </div>
+                  <p ref={summary} className="summary-text">
+                    {article.summary_zh}
+                  </p>
+                  <div className="tag-list">
+                    {article.category && (
+                      <span className="subtle-tag category-tag">
+                        {categories.data?.find((c) => c.id === article.category)
+                          ?.label || article.category}
+                      </span>
+                    )}
+                    {article.tags?.map((tag) => (
+                      <span key={tag} className="subtle-tag">
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="evidence-text">{article.evidence}</p>
+                  <small className="muted">
+                    {article.analysis_model} · {dateTime(article.analyzed_at)}
+                  </small>
+                </section>
+              )}
+            {article.local_brief?.text &&
+              (!article.summary_zh ||
+                article.summary_zh === article.local_brief.text) && (
+                <section className="detail-section" aria-label="中文预读">
+                  <div className="section-label">
+                    中文摘要
+                    <span>
+                      {[
+                        briefLabels[article.local_brief.kind],
+                        article.local_brief.engine,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </div>
+                  <p ref={summary} className="summary-text">
+                    {article.local_brief.text}
+                  </p>
+                  {article.local_brief.kind === "record" && (
+                    <p className="muted">
+                      这段摘要依据已收录的标题和来源记录。原文内容请通过来源链接查看。
+                    </p>
                   )}
-                  {article.tags?.map((tag) => (
-                    <span key={tag} className="subtle-tag">
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-                <p className="evidence-text">{article.evidence}</p>
-                <small className="muted">
-                  {article.analysis_model} · {dateTime(article.analyzed_at)}
-                </small>
-              </section>
-            )}
-            {!article.summary_zh && (
+                  {article.local_brief.passages?.length ? (
+                    <details>
+                      <summary>
+                        {article.local_brief.kind === "title"
+                          ? "查看来源标题"
+                          : "核对原文片段"}
+                      </summary>
+                      {article.local_brief.passages.map((text, i) => (
+                        <p className="evidence-text" key={i}>
+                          {text}
+                        </p>
+                      ))}
+                    </details>
+                  ) : null}
+                </section>
+              )}
+            {!article.summary_zh && !article.local_brief?.text && (
               <p className="muted">
                 {hasUpdate
                   ? "当前阅读版本尚无中文摘要"
@@ -522,19 +643,12 @@ export function ArticleReading({
                       null,
                       state.data?.status ?? article.status,
                       analysisError ?? null,
+                      article.local_brief,
                     )}
               </p>
             )}
-            <details className="detail-section" key={article.id}>
-              <summary>查看原始标题与正文</summary>
-              <h3>{article.title || "来源未提供标题"}</h3>
-              <div className="reading-body">
-                {article.body || "该来源仅提供标题，请通过原文链接阅读。"}
-              </div>
-              {article.author && (
-                <p className="muted">作者：{article.author}</p>
-              )}
-            </details>
+            <ReaderNotes key={`notes-${article.id}`} id={article.id} />
+            {originalText}
             {article.related.length > 0 && (
               <section className="detail-section">
                 <div className="section-label">
@@ -609,7 +723,7 @@ export function ArticleReading({
               </details>
             </section>
           </div>
-        )
+        ))
       )}
     </>
   );

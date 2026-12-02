@@ -1,10 +1,12 @@
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -12,27 +14,15 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
-  Bookmark,
-  Box,
-  CheckCheck,
-  Check,
-  Code2,
-  Database,
-  FileText,
-  LayoutList,
   Search,
   SlidersHorizontal,
   Sparkles,
-  Workflow,
-  Wrench,
   X,
 } from "lucide-react";
 import {
   api,
-  articleTime,
   dateTime,
   type ArticleList,
-  type ArticleListPage,
   type Topic,
   type Publisher,
 } from "../lib/api";
@@ -47,38 +37,28 @@ import {
   Empty,
   ErrorNotice,
   IconButton,
-  ReadIndicator,
-  SourceMark,
-  Status,
   sourceLabel,
 } from "../components/common";
 import ArticleDetail from "../components/ArticleDetail";
-import { useArticlePatch, useFlaggedQuery } from "../lib/articleFlags";
+import { useArticlePatch } from "../lib/articleFlags";
+import { useArticleStream } from "../lib/articleStream";
+import { CategorySlot, readingCategories } from "../lib/readingDirectory";
+import {
+  ArticleLine,
+  StreamHead,
+  StreamEnd,
+} from "../components/ReadingStream";
 import { useVisible } from "../lib/interaction";
-import { Metrics } from "../components/Intelligence";
-import ModelFacts from "../components/ModelFacts";
-import ContentFacts from "../components/ContentFacts";
-import { summaryText } from "../lib/chineseSummary";
 import FeedFacets from "../components/FeedFacets";
-import FeedbackButton from "../components/FeedbackButton";
+import { BatchBar, SavedViews } from "../components/ResearchTools";
+import { CollectionShelf } from "../components/ResearchLibrary";
+import { listParams, useSelection } from "../lib/research";
 import { useResultMotion } from "../lib/contentMotion";
-import SectionTabs, {
-  sectionTabId,
-  type SectionTab,
-} from "../components/SectionTabs";
-
-const feedTabs: SectionTab[] = [
-  { id: "", label: "全部", icon: LayoutList },
-  { id: "models", label: "模型", icon: Box },
-  { id: "tools", label: "工具", icon: Wrench },
-  { id: "projects", label: "项目", icon: Code2 },
-  { id: "workflows", label: "工作流", icon: Workflow },
-  { id: "papers", label: "论文", icon: FileText },
-  { id: "datasets", label: "数据集", icon: Database },
-];
+import SectionTabs, { sectionTabId } from "../components/SectionTabs";
 
 export default function Feed({ favorite = false }: { favorite?: boolean }) {
   const visible = useVisible();
+  const slot = useContext(CategorySlot);
   const [params, setParams] = useSearchParams();
   const pendingParams = useRef(params);
   useLayoutEffect(() => {
@@ -87,6 +67,7 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
   const q = params.get("q") || "";
   const [draft, setDraft] = useState(q);
   const [selected, setSelected] = useState<string | null>(null);
+  const [sequence, setSequence] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => setDraft(q), [q]);
   const sources = useSources();
@@ -104,14 +85,19 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
   const collect = useAction();
   const analyze = useAction();
   const patch = useArticlePatch();
-  const page = Math.max(1, Number(params.get("page")) || 1);
-  const query = new URLSearchParams(params);
+  const requestedPage = Number(params.get("page"));
+  const page =
+    Number.isSafeInteger(requestedPage) && requestedPage > 0
+      ? requestedPage
+      : 1;
+  const paged = params.get("paging") === "pages" || params.has("page");
+  const query = listParams(params);
   query.set("page", String(page));
   query.set("page_size", "20");
   query.set("view", "list");
   if (favorite) query.set("favorite", "true");
-  if (!favorite && params.get("technical") !== "all")
-    query.set("technical", params.get("technical") || "true");
+  const technical = params.get("technical") || (favorite ? "all" : "true");
+  if (technical !== "all") query.set("technical", technical);
   else query.delete("technical");
   for (const [input, output] of [
     ["from", "after"],
@@ -126,26 +112,26 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
     }
     query.delete(input);
   }
-  const articles = useFlaggedQuery({
-    queryKey: ["articles", query.toString()],
-    queryFn: ({ signal }) =>
-      api<ArticleListPage>(`/articles?${query}`, { signal }),
-    refetchInterval: visible
-      ? stats.data?.active_tasks
-        ? 5000
-        : 30000
-      : false,
-    refetchOnWindowFocus: "always",
-  });
+  const articles = useArticleStream(
+    query,
+    page,
+    paged,
+    visible && !selected ? (stats.data?.active_tasks ? 5000 : 30000) : false,
+  );
   const motion = useResultMotion(
     params.toString(),
     !!articles.data && !articles.isPlaceholderData,
     articles.isError,
   );
+  const selection = useSelection(
+    articles.isPlaceholderData || !articles.data
+      ? []
+      : articles.items.map((a) => a.id),
+  );
   useEffect(() => {
     if (!articles.data || articles.isFetching || articles.isPlaceholderData)
       return;
-    const last = Math.max(1, Math.ceil(articles.data.total / 20));
+    const last = Math.max(1, Math.ceil((articles.total || 0) / 20));
     if (page > last)
       setParams(
         (previous) => {
@@ -157,6 +143,7 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
       );
   }, [
     articles.data,
+    articles.total,
     articles.isFetching,
     articles.isPlaceholderData,
     page,
@@ -166,6 +153,7 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
     const previous = pendingParams.current;
     if (key === "content_type" && (previous.get(key) || "") === value) return;
     const next = new URLSearchParams(previous);
+    next.delete("sel");
     value ? next.set(key, value) : next.delete(key);
     if (key !== "page") next.delete("page");
     if (key === "content_type") {
@@ -213,6 +201,7 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
     change("q", draft.trim());
   };
   const open = (article: ArticleList) => {
+    setSequence(articles.items.map((a) => a.id));
     setSelected(article.id);
     if (!article.is_read)
       patch.mutate({
@@ -220,13 +209,20 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
         body: { is_read: true },
       });
   };
+  const typeTabs = (
+    <SectionTabs
+      label="资讯内容分类"
+      panelId="feed-content-panel"
+      items={readingCategories}
+      vertical={!!slot}
+      value={params.get("content_type") || ""}
+      onChange={(value) => change("content_type", value)}
+    />
+  );
   return (
     <>
-      <section className="page-heading">
+      <section className="page-heading library-heading">
         <div>
-          <div className="eyebrow">
-            {favorite ? "个人收藏" : "全球人工智能情报"}
-          </div>
           <h1>{favorite ? "我的收藏" : "资讯库"}</h1>
           <p>
             {favorite
@@ -253,6 +249,7 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
           </button>
         </div>
       </section>
+      {favorite && <CollectionShelf />}
       <ErrorNotice
         error={
           articles.error ||
@@ -273,18 +270,8 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
           </Link>
         </div>
       )}
-      <SectionTabs
-        label="资讯内容分类"
-        panelId="feed-content-panel"
-        items={feedTabs}
-        value={params.get("content_type") || ""}
-        onChange={(value) => {
-          change("content_type", value);
-          document.documentElement.scrollTop = 0;
-          document.body.scrollTop = 0;
-        }}
-      />
-      <div className="search-toolbar">
+      {slot ? createPortal(typeTabs, slot) : typeTabs}
+      <div className="search-toolbar library-search">
         <form className="search-field" onSubmit={submitSearch}>
           <Search size={16} />
           <input
@@ -349,13 +336,29 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
           <SlidersHorizontal size={17} />
         </IconButton>
       </div>
-      <FeedFacets
-        publishers={publishers.data || []}
-        topics={topics.data || []}
-        categories={categories.data || []}
-        params={params}
-        onChange={change}
-      />
+      <div className="library-controls">
+        <FeedFacets
+          publishers={publishers.data || []}
+          topics={topics.data || []}
+          categories={categories.data || []}
+          params={params}
+          onChange={change}
+        />
+        <SavedViews
+          scope={favorite ? "favorites" : "feed"}
+          labels={Object.fromEntries(
+            [
+              ...(topics.data || []),
+              ...(publishers.data || []),
+              ...(categories.data || []),
+            ]
+              .map((x) => [x.id, x.label])
+              .concat(
+                (sources.data || []).map((x) => [x.id, sourceLabel(x.name)]),
+              ),
+          )}
+        />
+      </div>
       {publishers.data?.find((team) => team.id === params.get("publisher"))
         ?.author && (
         <button
@@ -382,7 +385,7 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
             技术筛选
             <select
               aria-label="技术筛选"
-              value={params.get("technical") || "true"}
+              value={technical}
               onChange={(event) => change("technical", event.target.value)}
             >
               <option value="true">技术内容</option>
@@ -396,6 +399,61 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
               type="date"
               value={params.get("from") || ""}
               onChange={(e) => change("from", e.target.value)}
+            />
+          </label>
+          <label>
+            滚动时间
+            <select
+              value={params.get("days") || ""}
+              onChange={(e) => change("days", e.target.value)}
+            >
+              <option value="">不限</option>
+              <option value="1">近 24 小时</option>
+              <option value="7">近 7 天</option>
+              <option value="30">近 30 天</option>
+            </select>
+          </label>
+          <label>
+            中文摘要
+            <select
+              value={params.get("has_summary") || ""}
+              onChange={(e) => change("has_summary", e.target.value)}
+            >
+              <option value="">全部</option>
+              <option value="true">已有中文摘要</option>
+              <option value="false">暂无中文摘要</option>
+            </select>
+          </label>
+          <label>
+            摘要依据
+            <select
+              value={params.get("summary_scope") || ""}
+              onChange={(e) => change("summary_scope", e.target.value)}
+            >
+              <option value="">全部</option>
+              <option value="record">仅条目摘要</option>
+            </select>
+          </label>
+          {!favorite && (
+            <label>
+              收藏状态
+              <select
+                value={params.get("favorite") || ""}
+                onChange={(e) => change("favorite", e.target.value)}
+              >
+                <option value="">全部</option>
+                <option value="true">已收藏</option>
+                <option value="false">未收藏</option>
+              </select>
+            </label>
+          )}
+          <label>
+            个人笔记或标签
+            <input
+              maxLength={200}
+              value={params.get("personal") || ""}
+              onChange={(e) => change("personal", e.target.value)}
+              placeholder="搜索个人资料"
             />
           </label>
           <label>
@@ -441,13 +499,46 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
           </button>
         </div>
       )}
-      <div className="feed-toolbar">
-        <strong>
-          {favorite ? "收藏资讯" : "全部资讯"}
-          <span>{articles.data?.total ?? "—"}</span>
-        </strong>
+      <div className="library-list-controls">
+        <div className="feed-toolbar">
+          <div className="stream-scopes" role="group" aria-label="阅读范围">
+            {[
+              ["", "全部"],
+              ["false", "未读"],
+              ["true", "已读"],
+            ].map(([v, label]) => (
+              <button
+                key={label}
+                aria-pressed={(params.get("read") || "") === v}
+                onClick={() => change("read", v)}
+              >
+                {label}
+              </button>
+            ))}
+            <span>{articles.total ?? "…"} 条</span>
+          </div>
+          <select
+            aria-label="浏览方式"
+            value={paged ? "pages" : "stream"}
+            onChange={(e) => {
+              const next = new URLSearchParams(params);
+              next.delete("page");
+              next.delete("sel");
+              if (e.target.value === "pages") next.set("paging", "pages");
+              else next.delete("paging");
+              setParams(next);
+            }}
+          >
+            <option value="stream">连续滚动</option>
+            <option value="pages">分页浏览</option>
+          </select>
+        </div>
+        <BatchBar
+          selection={selection}
+          loaded={!paged && articles.items.length > 20}
+        />
       </div>
-      <div className="feed-layout">
+      <div className="stream-layout">
         <section
           ref={motion.ref}
           className="feed-list"
@@ -461,13 +552,23 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
           tabIndex={0}
         >
           {articles.isPending && <Empty title="正在读取资讯" busy />}
-          {articles.isError && (
-            <Empty
-              title="暂时无法读取资讯"
-              detail="请检查本地服务，或稍后重试。"
-            />
+          {articles.isError && !articles.data && (
+            <>
+              <Empty
+                title="暂时无法读取资讯"
+                detail="请检查本地服务，或稍后重试。"
+              />
+              <div className="stream-end">
+                <button
+                  className="secondary-button"
+                  onClick={() => void articles.refetch()}
+                >
+                  重新读取资讯
+                </button>
+              </div>
+            </>
           )}
-          {articles.data?.total === 0 && (
+          {articles.total === 0 && !articles.isError && (
             <Empty
               title={favorite ? "暂无收藏" : "没有匹配的资讯"}
               detail={
@@ -477,195 +578,72 @@ export default function Feed({ favorite = false }: { favorite?: boolean }) {
               }
             />
           )}
-          {articles.data?.items.map((article) => (
-            <article
+          {!!articles.items.length && <StreamHead />}
+          {articles.items.map((article) => (
+            <ArticleLine
               key={article.id}
-              className={`article-row ${article.is_read ? "is-read" : ""}`}
-              data-testid="article-row"
-            >
-              <div className="article-meta">
-                <SourceMark
-                  name={article.source.name}
-                  kind={article.source.kind}
-                />
-                <span>{sourceLabel(article.source.name)}</span>
-                <span className="meta-dot">·</span>
-                <time>{articleTime(article)}</time>
-                <ReadIndicator read={article.is_read} />
-              </div>
-              <button className="article-title" onClick={() => open(article)}>
-                {article.title_zh || article.title || "无标题内容"}
-              </button>
-              <p className="article-preview">
-                {summaryText(
-                  article.summary_zh,
-                  article.status,
-                  article.analysis_error,
-                )}
-              </p>
-              <Metrics article={article} />
-              <ModelFacts article={article} />
-              <ContentFacts article={article} />
-              <div className="article-footer">
-                <div className="tag-list">
-                  {article.category ? (
-                    <span className="subtle-tag category-tag">
-                      {categories.data?.find((c) => c.id === article.category)
-                        ?.label || article.category}
-                    </span>
-                  ) : (
-                    <Status value={article.status} />
-                  )}
-                  {article.summary_zh && (
-                    <span className="subtle-tag">AI 摘要</span>
-                  )}
-                  {article.score !== null && (
-                    <span className="score-label">
-                      关注度 <b>{article.score}</b>
-                    </span>
-                  )}
-                </div>
-                <div className="row-actions">
-                  <FeedbackButton
-                    label={article.is_read ? "标为未读" : "标为已读"}
-                    active={article.is_read}
-                    disabled={patch.isPending}
-                    onClick={() =>
-                      patch.mutateAsync({
-                        path: `/articles/${article.id}`,
-                        body: { is_read: !article.is_read },
-                      })
-                    }
-                  >
-                    {article.is_read ? (
-                      <CheckCheck size={16} />
-                    ) : (
-                      <Check size={16} />
-                    )}
-                  </FeedbackButton>
-                  <FeedbackButton
-                    label={article.is_favorite ? "取消收藏" : "收藏"}
-                    active={article.is_favorite}
-                    disabled={patch.isPending}
-                    onClick={() =>
-                      patch.mutateAsync({
-                        path: `/articles/${article.id}`,
-                        body: { is_favorite: !article.is_favorite },
-                      })
-                    }
-                  >
-                    <Bookmark
-                      size={16}
-                      fill={article.is_favorite ? "currentColor" : "none"}
-                    />
-                  </FeedbackButton>
-                  {article.original_url && (
-                    <a
-                      className="original-link"
-                      href={article.original_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label="查看原文"
-                    >
-                      原文
-                      <ArrowUpRight size={13} />
-                    </a>
-                  )}
-                </div>
-              </div>
-            </article>
+              article={article}
+              topics={topics.data || []}
+              categories={categories.data}
+              selection={selection}
+              onOpen={open}
+              busy={patch.isPending}
+              onPatch={(id, body) =>
+                patch.mutateAsync({ path: `/articles/${id}`, body })
+              }
+            />
           ))}
-          <div className="pagination">
-            <IconButton
-              label="上一页"
-              disabled={page <= 1}
-              onClick={() => change("page", String(page - 1))}
-            >
-              <ArrowLeft size={16} />
-            </IconButton>
-            <span>
-              第 {page} /{" "}
-              {Math.max(1, Math.ceil((articles.data?.total || 0) / 20))} 页
-            </span>
-            <IconButton
-              label="下一页"
-              disabled={!articles.data || page * 20 >= articles.data.total}
-              onClick={() => change("page", String(page + 1))}
-            >
-              <ArrowRight size={16} />
-            </IconButton>
-          </div>
+          {paged ? (
+            <div className="pagination">
+              <IconButton
+                label="上一页"
+                disabled={page <= 1}
+                onClick={() => change("page", String(page - 1))}
+              >
+                <ArrowLeft size={16} />
+              </IconButton>
+              <span>
+                第 {page} / {Math.max(1, Math.ceil((articles.total || 0) / 20))}{" "}
+                页
+              </span>
+              <IconButton
+                label="下一页"
+                disabled={!articles.total || page * 20 >= articles.total}
+                onClick={() => change("page", String(page + 1))}
+              >
+                <ArrowRight size={16} />
+              </IconButton>
+            </div>
+          ) : (
+            !!articles.items.length && (
+              <StreamEnd
+                count={articles.items.length}
+                total={articles.total || 0}
+                more={articles.hasNextPage}
+                loading={articles.isFetchingNextPage}
+                failed={articles.isFetchNextPageError}
+                paused={
+                  !!selected ||
+                  articles.isPlaceholderData ||
+                  articles.isRefetching
+                }
+                load={() =>
+                  void articles.fetchNextPage({ cancelRefetch: false })
+                }
+              />
+            )
+          )}
         </section>
-        <aside className="reading-panel">
-          <div className="panel-label">当前观察</div>
-          <div className="metric-grid">
-            <div>
-              <strong>{stats.data?.total ?? "—"}</strong>
-              <span>收录资讯</span>
-            </div>
-            <div>
-              <strong>{stats.data?.enabled_sources ?? "—"}</strong>
-              <span>启用信源</span>
-            </div>
-            <div>
-              <strong>{stats.data?.analyzed ?? "—"}</strong>
-              <span>已分析</span>
-            </div>
-            <div>
-              <strong>{stats.data?.unread ?? "—"}</strong>
-              <span>待读资讯</span>
-            </div>
-          </div>
-          <div className="section-label">
-            信源概况
-            <Link to="/sources">
-              管理
-              <ArrowUpRight size={12} />
-            </Link>
-          </div>
-          {sources.data
-            ?.filter((s) => s.enabled)
-            .map((source) => (
-              <Link className="source-summary" key={source.id} to={`/sources`}>
-                <SourceMark name={source.name} kind={source.kind} />
-                <div>
-                  <strong>{sourceLabel(source.name)}</strong>
-                  <small>
-                    {source.last_success_at
-                      ? dateTime(source.last_success_at)
-                      : "尚无成功记录"}
-                  </small>
-                </div>
-                <span
-                  className={`status-dot ${source.last_status === "success" ? "online" : source.last_status === "failed" ? "error" : ""}`}
-                />
-              </Link>
-            ))}
-          <div className="note-block">
-            <span
-              className={`subtle-tag ${settings.data?.llm_configured ? "category-tag" : "warning-tag"}`}
-            >
-              <Sparkles size={11} />
-              {settings.data?.llm_configured
-                ? "AI 服务已配置"
-                : "AI 服务待配置"}
-            </span>
-            <p>
-              {settings.data?.llm_configured
-                ? settings.data.llm_model
-                : "配置模型后，可生成中文摘要和关注度评分。"}
-            </p>
-            <Link className="text-link" to="/settings">
-              模型设置
-              <ArrowUpRight size={13} />
-            </Link>
-          </div>
-        </aside>
       </div>
       <ArticleDetail
         id={selected}
+        sequence={sequence}
         onClose={() => setSelected(null)}
-        onSelect={setSelected}
+        onSelect={(id) => {
+          setSelected(id);
+          if (!articles.items.find((a) => a.id === id)?.is_read)
+            patch.mutate({ path: `/articles/${id}`, body: { is_read: true } });
+        }}
       />
     </>
   );

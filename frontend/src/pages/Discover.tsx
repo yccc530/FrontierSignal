@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowRight,
-  ArrowUpRight,
   Box,
   ChevronDown,
   FileText,
@@ -11,46 +10,35 @@ import {
   Radar,
   RefreshCw,
   Save,
+  Search,
+  Inbox,
   SlidersHorizontal,
   Sparkles,
-  Star,
   Wrench,
   Workflow,
 } from "lucide-react";
 import {
   api,
-  articleTime,
   dateTime,
   type Dashboard,
   type Project,
-  type Recommendation,
   type Topic,
 } from "../lib/api";
 import { selectFeatured } from "../lib/featured";
-import { summaryText } from "../lib/chineseSummary";
 import { useAction, useSources } from "../lib/hooks";
 import { useArticlePatch, useFlaggedQuery } from "../lib/articleFlags";
 import { useResultMotion } from "../lib/contentMotion";
-import {
-  Empty,
-  ErrorNotice,
-  ReadIndicator,
-  SourceMark,
-  sourceLabel,
-} from "../components/common";
+import { Empty, ErrorNotice } from "../components/common";
 import ArticleDetail from "../components/ArticleDetail";
-import ModelFacts from "../components/ModelFacts";
-import ContentFacts from "../components/ContentFacts";
+import LatestStream from "../components/LatestStream";
+import FeaturedReadingRow from "../components/FeaturedReadingRow";
+import { StreamHead } from "../components/ReadingStream";
 import TopicNavigation from "../components/TopicNavigation";
 import SectionTabs, {
   sectionTabId,
   type SectionTab,
 } from "../components/SectionTabs";
-import {
-  Metrics,
-  ProjectHistory,
-  ProjectItem,
-} from "../components/Intelligence";
+import { ProjectHistory, ProjectItem } from "../components/Intelligence";
 
 const sectionLabels: Record<string, string> = {
   models: "模型",
@@ -71,189 +59,6 @@ const sectionIcons = {
   official: Megaphone,
   discoveries: Sparkles,
 };
-
-function RecommendationItem({
-  item,
-  sectionId,
-  sectionTitle,
-  compact,
-  onOpen,
-}: {
-  item: Recommendation;
-  sectionId: string;
-  sectionTitle: string;
-  compact: boolean;
-  onOpen: (id: string) => void;
-}) {
-  const article = item.article;
-  return (
-    <article
-      className={`${compact ? "featured-item" : "recommend-item"} ${article.is_read ? "is-read" : ""}`}
-      data-testid="recommendation-item"
-      data-article-id={article.id}
-    >
-      <div className={compact ? "featured-meta" : "recommend-meta"}>
-        <SourceMark name={article.source.name} kind={article.source.kind} />
-        <span>{sourceLabel(article.source.name)}</span>
-        {compact && (
-          <span className="featured-category">
-            {sectionLabels[sectionId] || sectionTitle}
-          </span>
-        )}
-        {compact ? (
-          <span className="featured-time">
-            <time>{articleTime(article)}</time>
-            <ReadIndicator read={article.is_read} />
-          </span>
-        ) : (
-          <>
-            <time>{articleTime(article)}</time>
-            <ReadIndicator read={article.is_read} />
-          </>
-        )}
-      </div>
-      <button
-        className={compact ? "featured-title" : "recommend-title"}
-        onClick={() => onOpen(article.id)}
-      >
-        {article.title_zh || article.title || "无标题"}
-      </button>
-      <p className={compact ? "featured-summary" : "recommend-summary"}>
-        {summaryText(
-          article.summary_zh,
-          article.status,
-          article.analysis_error,
-        )}
-      </p>
-      <Metrics article={article} />
-      {!compact && (
-        <>
-          <ModelFacts article={article} />
-          <ContentFacts article={article} />
-        </>
-      )}
-      {item.exposure?.status === "updated" && (
-        <span className="inline-notice">已推荐内容有实质更新</span>
-      )}
-      {item.exposure?.recent && (
-        <span className="muted">近期已展示 · 内容未变</span>
-      )}
-      {compact && item.reasons[0] && (
-        <p className="featured-reason">
-          <strong>推荐依据</strong>
-          {item.reasons[0]}
-        </p>
-      )}
-      {!compact && article.source.kind === "arxiv" && (
-        <p className="paper-authors">
-          {article.author ||
-            article.metrics.authors?.join(", ") ||
-            "作者未提供"}
-        </p>
-      )}
-      {!compact && (
-        <details className="recommendation-reasons">
-          <summary>
-            推荐依据
-            {item.related_count > 0
-              ? ` · 关联 ${item.related_count} 条报道`
-              : ""}
-          </summary>
-          <ul>
-            {item.reasons.map((reason) => (
-              <li key={reason}>{reason}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {article.original_url && (
-        <a
-          className="original-link"
-          href={article.original_url}
-          target="_blank"
-          rel="noreferrer"
-        >
-          原始来源 <ArrowUpRight size={12} />
-        </a>
-      )}
-    </article>
-  );
-}
-
-function FeaturedProject({
-  project,
-  onOpen,
-}: {
-  project: Project;
-  onOpen: (id: string) => void;
-}) {
-  const signal = project.momentum.signal;
-  return (
-    <article
-      className={`featured-item ${project.is_read ? "is-read" : ""}`}
-      data-testid="project-item"
-      data-article-id={project.article_id}
-      data-momentum={project.momentum.status}
-    >
-      <div className="featured-meta">
-        <SourceMark name="GitHub" kind="github" />
-        <span>GitHub</span>
-        <span className="featured-category">
-          {project.momentum.is_rising ? "增长异动" : "新项目观察"}
-        </span>
-        <span className="featured-time">
-          <time dateTime={project.observed_at}>
-            观测 {dateTime(project.observed_at)}
-          </time>
-          <ReadIndicator read={project.is_read} />
-        </span>
-      </div>
-      <button
-        className="featured-title"
-        onClick={() => onOpen(project.article_id)}
-      >
-        {project.name}
-      </button>
-      <p className="featured-summary">
-        {summaryText(
-          project.summary_zh,
-          project.analysis_status,
-          project.analysis_error,
-        )}
-      </p>
-      <div className="intelligence-metrics">
-        <span title="累计指标，不代表近期增长">
-          <Star size={14} /> 累计 Stars {project.stars.toLocaleString()}
-        </span>
-        <span
-          title={
-            signal
-              ? `${dateTime(signal.start_at)} 至 ${dateTime(signal.end_at)}`
-              : "暂无有效增长证据"
-          }
-        >
-          {signal
-            ? `${signal.label} ${signal.value > 0 ? "+" : ""}${signal.value.toLocaleString()}`
-            : "短期增长待观测"}
-        </span>
-      </div>
-      {project.reasons[0] && (
-        <p className="featured-reason">
-          <strong>推荐依据</strong>
-          {project.reasons[0]}
-        </p>
-      )}
-      <a
-        className="original-link"
-        href={project.url}
-        target="_blank"
-        rel="noreferrer"
-      >
-        GitHub 原仓库 <ArrowUpRight size={12} />
-      </a>
-    </article>
-  );
-}
 
 function Interests({
   topics,
@@ -352,6 +157,9 @@ function Interests({
 
 export default function Discover() {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [term, setTerm] = useState("");
+  const [sequence, setSequence] = useState<string[]>([]);
   const topic = params.get("topic") || "";
   const [selected, setSelected] = useState<string | null>(null);
   const [history, setHistory] = useState<Project | null>(null);
@@ -413,12 +221,11 @@ export default function Discover() {
   );
   const changeTab = (id: string) => {
     const next = new URLSearchParams(params);
+    next.set("view", "curated");
     if (id === "featured") next.delete("tab");
     else next.set("tab", id);
     motion.prepare(next.toString(), "tab");
     setParams(next);
-    document.documentElement.scrollTop = 0;
-    document.body.scrollTop = 0;
   };
   useEffect(() => {
     if (!data || typeof IntersectionObserver === "undefined") return;
@@ -469,27 +276,76 @@ export default function Discover() {
     return () => observer.disconnect();
   }, [data, activeTab]);
   const open = (id: string) => {
+    const ids =
+      activeTab === "featured"
+        ? featured.map((entry) =>
+            entry.kind === "project"
+              ? entry.project.article_id
+              : entry.item.article.id,
+          )
+        : activeTab === "projects"
+          ? [...(data?.projects || []), ...(data?.emerging_projects || [])].map(
+              (p) => p.article_id,
+            )
+          : selectedSection?.items.map((r) => r.article.id) || [];
+    setSequence([...new Set(ids)]);
+    select(id);
+  };
+  const select = (id: string) => {
     setSelected(id);
     patch.mutate({ path: `/articles/${id}`, body: { is_read: true } });
   };
   return (
     <>
-      <section className="page-heading">
-        <div>
-          <div className="eyebrow">AI 技术研究工作台</div>
+      <section className="page-heading discovery-heading">
+        <div className="discovery-search-block">
           <h1>技术推荐</h1>
-          <p>
-            {data
-              ? `${data.counts.rising} 个增长异动 · ${data.counts.new} 个近 30 天新项目`
-              : "正在读取推荐"}
-          </p>
+          <form
+            className="search-field discovery-search"
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const next = new URLSearchParams();
+              if (term.trim()) next.set("q", term.trim());
+              if (topic) next.set("topic", topic);
+              navigate({ pathname: "/feed", search: next.toString() });
+            }}
+          >
+            <Search size={19} />
+            <input
+              aria-label="搜索资讯库"
+              placeholder={
+                activeTopic
+                  ? `在${activeTopic.label}中搜索`
+                  : "搜索论文、模型、开源项目…"
+              }
+              maxLength={200}
+              value={term}
+              onChange={(e) => setTerm(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="icon-button"
+              aria-label="搜索资讯库内容"
+              title="搜索"
+            >
+              <ArrowRight size={17} />
+            </button>
+          </form>
         </div>
         <div className="heading-actions">
+          <Link className="text-link" to="/">
+            全部动态 <ArrowRight size={15} />
+          </Link>
+          <Link className="text-link" to="/?panel=inbox">
+            <Inbox size={16} />
+            研究收件箱
+          </Link>
           <Link
-            className="secondary-button"
+            className="text-link"
             to={topic ? `/feed?topic=${encodeURIComponent(topic)}` : "/feed"}
           >
-            {topic ? "该方向资讯" : "资讯库"} <ArrowRight size={15} />
+            {topic ? "该方向资讯" : "最新资讯"} <ArrowRight size={15} />
           </Link>
           <button
             className="primary-button"
@@ -526,7 +382,6 @@ export default function Discover() {
             value={activeTab}
             onChange={changeTab}
           />
-          <Interests topics={data.topics} initial={data.interests} />
           <ErrorNotice error={exposureError} />
           <div
             ref={motion.ref}
@@ -549,30 +404,24 @@ export default function Discover() {
                         ? `${activeTopic.label} · 精选推荐`
                         : "精选推荐"}
                     </h2>
-                    <span>项目与资讯 · 跨栏目去重</span>
                   </div>
                   <span className="section-count">{featured.length} 条</span>
                 </div>
                 {featured.length ? (
                   <div className="featured-list">
-                    {featured.map((entry) =>
-                      entry.kind === "project" ? (
-                        <FeaturedProject
-                          key={entry.project.article_id}
-                          project={entry.project}
-                          onOpen={open}
-                        />
-                      ) : (
-                        <RecommendationItem
-                          key={entry.item.article.id}
-                          item={entry.item}
-                          sectionId={entry.section.id}
-                          sectionTitle={entry.section.title}
-                          compact
-                          onOpen={open}
-                        />
-                      ),
-                    )}
+                    <StreamHead featured />
+                    {featured.map((entry) => (
+                      <FeaturedReadingRow
+                        key={
+                          entry.kind === "project"
+                            ? entry.project.article_id
+                            : entry.item.article.id
+                        }
+                        entry={entry}
+                        topics={data.topics}
+                        onOpen={open}
+                      />
+                    ))}
                   </div>
                 ) : (
                   <Empty
@@ -665,14 +514,17 @@ export default function Discover() {
                   )}
                 </div>
                 {selectedSection.items.length ? (
-                  <div className="recommend-section-grid single-section">
+                  <div className="featured-list">
+                    <StreamHead featured />
                     {selectedSection.items.map((item) => (
-                      <RecommendationItem
+                      <FeaturedReadingRow
                         key={item.article.id}
-                        item={item}
-                        sectionId={selectedSection.id}
-                        sectionTitle={selectedSection.title}
-                        compact={false}
+                        entry={{
+                          kind: "article",
+                          item,
+                          section: selectedSection,
+                        }}
+                        topics={data.topics}
                         onOpen={open}
                       />
                     ))}
@@ -683,6 +535,19 @@ export default function Discover() {
               </section>
             )}
           </div>
+          {activeTab === "featured" && (
+            <LatestStream
+              key={topic}
+              topic={topic}
+              topics={data.topics}
+              featuredIds={featured.map((entry) =>
+                entry.kind === "project"
+                  ? entry.project.article_id
+                  : entry.item.article.id,
+              )}
+            />
+          )}
+          <Interests topics={data.topics} initial={data.interests} />
           {(data.coverage.project_candidates_truncated ||
             data.coverage.article_candidates_truncated) && (
             <p className="notice">
@@ -694,8 +559,9 @@ export default function Discover() {
       )}
       <ArticleDetail
         id={selected}
+        sequence={sequence}
         onClose={() => setSelected(null)}
-        onSelect={open}
+        onSelect={select}
       />
       <ProjectHistory project={history} onClose={() => setHistory(null)} />
     </>

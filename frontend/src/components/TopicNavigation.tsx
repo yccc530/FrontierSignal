@@ -36,6 +36,7 @@ export default function TopicNavigation({
   );
   const destination = (id: string) => {
     const next = new URLSearchParams(params);
+    next.delete("page");
     if (id) next.set("topic", id);
     else next.delete("topic");
     return { pathname: "/", search: next.toString() ? `?${next}` : "" };
@@ -53,8 +54,6 @@ export default function TopicNavigation({
     onNavigate?.(destination(id).search.replace(/^\?/, ""));
     setOpen(false);
     setSearch("");
-    document.documentElement.scrollTop = 0;
-    document.body.scrollTop = 0;
   };
   return (
     <Dialog

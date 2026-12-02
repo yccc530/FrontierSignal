@@ -18,17 +18,25 @@ export default function SectionTabs({
   items,
   value,
   onChange,
+  vertical = false,
 }: {
   label: string;
   panelId: string;
   items: SectionTab[];
   value: string;
   onChange: (id: string) => void;
+  vertical?: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const indicator = useIndicator(root, value);
   return (
-    <div ref={root} className="section-tabs" role="tablist" aria-label={label}>
+    <div
+      ref={root}
+      className={`section-tabs${vertical ? " directory-tabs" : ""}`}
+      role="tablist"
+      aria-orientation={vertical ? "vertical" : "horizontal"}
+      aria-label={label}
+    >
       <span ref={indicator} className="tab-indicator" aria-hidden="true" />
       {items.map(({ id, label: itemLabel, count, icon: Icon }) => (
         <button
@@ -41,10 +49,12 @@ export default function SectionTabs({
           className="section-tab"
           onClick={() => onChange(id)}
           onKeyDown={(event) => {
-            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
+            const previousKey = vertical ? "ArrowUp" : "ArrowLeft";
+            const nextKey = vertical ? "ArrowDown" : "ArrowRight";
+            if (![previousKey, nextKey, "Home", "End"].includes(event.key))
               return;
             event.preventDefault();
-            const offset = event.key === "ArrowRight" ? 1 : -1;
+            const offset = event.key === nextKey ? 1 : -1;
             const index = items.findIndex((item) => item.id === id);
             const next =
               items[

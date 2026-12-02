@@ -27,6 +27,7 @@ async def database(tmp_path):
     settings = Settings(
         database_url=url or f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
         scheduler_enabled=False,
+        local_brief_model=None,
         collector_concurrency=1,
         _env_file=None,
     )

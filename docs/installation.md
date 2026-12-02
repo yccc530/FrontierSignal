@@ -71,6 +71,7 @@ docker compose up -d db
 uv run python scripts/wait_db.py
 uv run alembic upgrade head
 npm --prefix frontend ci
+npm --prefix report-worker ci --ignore-scripts
 npm --prefix frontend run build
 uv run uvicorn frontiersignal.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
@@ -168,6 +169,7 @@ git pull --ff-only
 uv sync --locked
 uv run alembic upgrade head
 npm --prefix frontend ci
+npm --prefix report-worker ci --ignore-scripts
 npm --prefix frontend run build
 ```
 

@@ -28,7 +28,7 @@ from .models import (
 from .observability import runtime_report
 from .publishers import public_publishers
 from .recommendation_state import RecommendationPolicy, load_policy, record_views
-from .recommendations import ranked_projects, recommendation_dashboard
+from .recommendations import project_pool, ranked_projects, recommendation_dashboard
 from .repository_tracking import tracking_view
 from .topics import CATALOG, TOPICS, public_topics
 
@@ -287,13 +287,21 @@ async def projects(
     topic: str | None = None,
     pool: Literal["rising", "new", "infrastructure", "all"] = "rising",
     sort: Literal["recommended", "stars", "growth24", "growth7", "updated"] = "recommended",
+    read: bool | None = None,
+    favorite: bool | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ):
     validate_topic(topic)
     async with request.app.state.db.sessions() as session:
         items, truncated = await ranked_projects(
-            session, now(), request.app.state.settings.interest_topics, topic, q
+            session,
+            now(),
+            request.app.state.settings.interest_topics,
+            topic,
+            q,
+            read=read,
+            favorite=favorite,
         )
         counts = {
             "all": len(items),
@@ -301,8 +309,8 @@ async def projects(
             "new": sum(row["momentum"]["is_new"] for row in items),
             "infrastructure": sum(bool(row["infrastructure"]) for row in items),
         }
+        items = project_pool(items, pool)
         if pool == "infrastructure":
-            items = [row for row in items if row["infrastructure"]]
             items.sort(
                 key=lambda row: (
                     -row["stars"],
@@ -318,9 +326,6 @@ async def projects(
                     "累计指标，不代表近期增长",
                     *row["reasons"],
                 ]
-        elif pool != "all":
-            field = "is_rising" if pool == "rising" else "is_new"
-            items = [row for row in items if row["momentum"][field]]
         if pool != "infrastructure" and sort in {"growth24", "growth7"}:
             field = "growth_24h" if sort == "growth24" else "growth_7d"
             items.sort(

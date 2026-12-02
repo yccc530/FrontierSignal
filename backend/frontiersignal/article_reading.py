@@ -2,9 +2,14 @@ import hashlib
 import json
 from datetime import UTC
 
-from sqlalchemy import select
+from sqlalchemy import case, func, or_, select
 
-from .chinese_summaries import load_summary_policy, summary_due, summary_eligible
+from .chinese_summaries import (
+    load_summary_policy,
+    published_local_summary,
+    summary_due,
+    summary_eligible,
+)
 from .models import Article
 
 
@@ -15,6 +20,16 @@ def reading_revision(article):
         analyzed_at = analyzed_at.replace(tzinfo=analyzed_at.tzinfo or UTC)
         analyzed_at = analyzed_at.astimezone(UTC).isoformat()
     identity = [article.content_hash, article.analysis_hash, analyzed_at]
+    brief = getattr(article, "local_brief", None) or {}
+    offline = getattr(article, "brief_fingerprint", None) or (
+        (
+            not (getattr(article, "summary_zh", None) or "").strip()
+            or brief.get("text") == getattr(article, "summary_zh", None)
+        )
+        and brief.get("fingerprint")
+    )
+    if offline:
+        identity.append(offline)
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
@@ -27,6 +42,15 @@ async def reading_state(session, article_id):
                 Article.content_hash,
                 Article.analysis_hash,
                 Article.analyzed_at,
+                case(
+                    (
+                        or_(
+                            func.nullif(func.trim(Article.summary_zh), "").is_(None),
+                            published_local_summary(),
+                        ),
+                        Article.local_brief["fingerprint"].as_string(),
+                    )
+                ).label("brief_fingerprint"),
                 Article.is_read,
                 Article.is_favorite,
                 Article.status,

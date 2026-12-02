@@ -103,7 +103,7 @@ test("all topic preferences survive reload with active collection groups", async
   const topics = await (await request.get("/api/topics")).json();
   expect(topics.length).toBeGreaterThan(8);
   try {
-    await page.goto("/");
+    await page.goto("/#/?view=curated");
     await page.getByText("研究偏好", { exact: true }).click();
     await expect(page.getByRole("checkbox")).toHaveCount(topics.length);
     await expect(page.getByText("待专项接入")).toHaveCount(0);

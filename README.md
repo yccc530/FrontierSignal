@@ -8,11 +8,15 @@
 
 Discover open-source projects gaining stars quickly, follow model releases and research papers, and organize technical news through search, bookmarks, and traceable source links.
 
+Save filter views in the news and project libraries. Select records to bookmark them, add them to collections, or compare two to four sources side by side. Under **Favorites (我的收藏)**, organize notes and personal tags, then turn one to eight selected sources into an editable Markdown report with citations to frozen inputs. Local compilation is the default. Model synthesis requires an explicit request. See the [research workflow guide](docs/usage.md#个人研究工作流) (Chinese).
+
+Follow a saved view to receive changes in **技术推荐 → 研究收件箱**. Highlight original passages in the reader, file them in a collection, and review supporting and conflicting evidence before generating a report. Each saved revision has its own citations and Markdown export. You can compare editions and see which conclusions cite material that has since changed.
+
 Recommendations filter topics and source timestamps before allocating bounded candidate budgets to each section. Lists load compact card data; opening an article retrieves its full content. Existing API clients keep the full response by default.
 
 Opened articles keep their title, original text, summary, evidence, and related content stable. A compact status check announces new content; choose **Read new version (读取新版本)** to load it. Bookmark and read-state changes update the relevant caches without recalculating recommendations, with failed writes rolled back and filtered pages refilled.
 
-The desktop sidebar can collapse to icons, and articles open in a right-hand reader. **Quick find (快速查找)** offers navigation, recent readings, and bounded article/project search. Ctrl/Cmd+B toggles the sidebar; Ctrl/Cmd+K opens quick find. Reduced-motion preferences apply immediately, and history navigation restores the saved scroll position. See the [desktop interaction guide](docs/usage.md#桌面交互) (Chinese).
+Search from the home page or choose papers, models, or another category in the left sidebar. The library and favorites load 20 more items as you scroll. Open a title to switch between the overview and original text, then move through the articles already loaded. Escape returns to your place. Ctrl/Cmd+B toggles the sidebar and Ctrl/Cmd+K opens quick find. See the [desktop interaction guide](docs/usage.md#桌面交互) (Chinese).
 
 Confirmed bookmark, read-state, and copy actions provide brief icon feedback. Section changes, filtered results, and related-article navigation use short content transitions. Existing lists stay visible during slow requests; polling does not replay effects, and explicitly loading a new revision emphasizes only changed titles and summaries.
 
@@ -24,11 +28,11 @@ The application interface and AI-generated titles and summaries currently use Si
 
 ## Screenshots
 
-These screenshots were captured from the running desktop application at 1440 × 1000. Technical recommendations and model news were updated on November 5, 2026; projects, article details, and source management were captured on October 23, 2026. Articles and metrics reflect local data at each capture time; a fresh installation does not include them. Screenshots illustrate the main workflows, and some interface details may differ from the current version. Click an image to view it at full size.
+These 1440 × 1000 screenshots show the running desktop application with local articles and metrics. The home page was captured on November 19, 2026, model news on November 5, and the other pages on October 23.
 
-**Technical recommendations:** choose a content tab and click a technical topic, such as LLMs, AI agents, or image generation, to browse matching content. A searchable directory provides the remaining topics. The compact featured list combines projects and articles with cross-section deduplication and no comparison of source-specific popularity scores. Research preferences remain available; optional advanced recommendation parameters are in Settings, so browsing requires no numeric weights.
+The home catalog combines local GitHub repositories, papers, models, and technical news in pages of 30, 50, or 100. The GitHub sidebar entry offers activity, lifetime stars, forks, stars acquired on the previous complete UTC day, and net growth from timestamped observations. Newly added projects default to repositories first cataloged in the past seven days. Switch the date filter to browse newly created repositories. Featured recommendations and research preferences are accessible from the upper right.
 
-[![Technical recommendations with clickable topic links, category tabs, and a compact featured list](docs/images/workbench.png)](docs/images/workbench.png)
+[![Paged home catalog with GitHub projects, category counts, and sorting](docs/images/catalog-home.png)](docs/images/catalog-home.png)
 
 <details>
 <summary>View projects, model news, article details, and source management</summary>
@@ -41,7 +45,7 @@ Switch between growth signals, new projects, and the complete project list. Filt
 
 ### Model News
 
-Choose a content type from the tab bar, then sort or open the optional publisher, topic, and category panel. This example selects models and sorts by Hugging Face downloads; analyzed model releases show Chinese summaries, model facts, and original resource links.
+Choose Models from the sidebar, then sort or filter by publisher, topic, and category. Collapsing the sidebar moves content categories above the list. The earlier screenshot below shows results sorted by Hugging Face downloads.
 
 [![Model news with content tabs, publisher filters, and Hugging Face download sorting](docs/images/models.png)](docs/images/models.png)
 
@@ -162,6 +166,8 @@ Open **Settings (系统设置)** and select **Verify API (验证接口)**. Confi
 Chinese titles and summaries are generated in the background and persisted. Reading an article reuses those results without another model call. Full-paper translation is not implemented. Original content remains available while processing; use **More filters → Processing status → Analyzed (更多筛选 → 处理状态 → 已分析)** to browse completed articles.
 
 To summarize every record, enable **Summarize all articles (全部资讯生成中文摘要)** under **Settings → Chinese summaries (系统设置 → 中文摘要)**. This includes historical backfills and filtered records while preserving their filtering status. Completed results are skipped; identical inputs and model configurations can reuse a valid result. The panel reports actual progress and supports bounded failure retries. Enabling this option increases model usage; historical records are processed gradually.
+
+For offline Chinese summaries, run `uv run python scripts/install_translation.py` once from the project root. The workspace stores summaries for existing and incoming records. Settings shows library coverage and links to entries summarized from listing metadata alone. The reader shows the evidence used for each local summary. [Chinese reading guide](docs/usage.md#中文内容如何准备)
 
 Each content version initially permits up to three processing rounds. After cooldown, an explicit retry adds one round to an exhausted record, with at most `1 + FS_LLM_MAX_RETRIES` requests in that round. Single-item and bulk retries respect the same scope and backfill deferrals as scheduling; a queued count means eligibility was restored, not that processing has finished or the next batch is guaranteed.
 

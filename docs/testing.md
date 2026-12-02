@@ -40,6 +40,16 @@ npm --prefix frontend run dev
 
 ## 按变更选择检查
 
+`tests/test_home_catalog.py` 验证跨越 1,000 个仓库的全局排序、重叠栏目、末页、首次入库和创建时间、完整 UTC 日与净增长观测。首页端到端用例在 `frontend` 下运行 `FS_CATALOG_E2E=1 FS_E2E_BASE_URL=http://127.0.0.1:8032 npx playwright test e2e/home-catalog.spec.ts`。目标应是有多页数据的隔离测试副本，阅读及收藏用例会还原操作过的标志位。
+
+连续阅读的浏览器用例使用受控数据。在 `frontend` 目录运行 `FS_E2E_BASE_URL=http://127.0.0.1:5173 npx playwright test e2e/forum-reading.spec.ts`，可验证分类与搜索在刷新后恢复、追加失败后的重试、跨页去重、未读列表中的上下篇以及返回后的焦点和滚动位置。
+
+专题报告测试使用本机 Node 和 Mastra。在项目根目录运行 `npm --prefix report-worker ci --ignore-scripts`，然后运行 `uv run pytest -q tests/test_research_workspace.py`。测试执行真实工作流，AI 分支通过进程内的 HTTP 测试传输返回受控响应。设置 `FS_TEST_DATABASE_URL` 可切换到隔离 PostgreSQL 测试库。
+
+`frontend/e2e/research-workspace.spec.ts` 会通过真实 API 写入选中资料、专题和报告。将 `FS_E2E_BASE_URL` 指向有论文和项目的测试库副本，关闭其调度和模型配置，设置 `FS_RESEARCH_E2E=1`，然后在 `frontend` 执行 `npx playwright test e2e/research-workspace.spec.ts`。其余桌面夹具无需开启此选项。
+
+`tests/test_research_followup.py` 覆盖关注基线与去重、观测时间、长文定位、反证审阅、模型输入边界和历史修订。`e2e/research-followup.spec.ts` 使用两篇受控论文验证从收件箱到修订导出的完整流程。在相同桌面测试环境下，额外设置 `FS_E2E_FIXTURE_DATABASE_URL` 指向该测试服务使用的 `fs_test_` 数据库，执行 `npx playwright test e2e/research-followup.spec.ts`。可用 `FS_E2E_PYTHON` 指定安装项目依赖的 Python。
+
 | 修改内容                 | 必要检查                                                |
 | ------------------------ | ------------------------------------------------------- |
 | 文档                     | 链接与路径、命令对应的脚本和参数、默认值、Markdown 格式 |
@@ -131,6 +141,8 @@ uv run python scripts/benchmark_reads.py --database fs_read_<唯一名称> --at 
 `tests/test_chinese_summaries.py` 覆盖显式全量范围、默认补采暂缓、筛除资格保留、重复请求复用及原文独立保存、
 模型 / 内容 / 分类变更与无效缓存不复用、展示优先和历史名额、失败次数限制、覆盖统计和有界重排队。
 `ChineseSummaries.test.tsx` 与 `lib/chineseSummary.test.ts` 检查真实进度字段、显式开关 / 重试请求及缺摘要状态文案。
+
+`tests/test_local_briefs.py` 检查原句选择、已有摘要优先、并发改版、失败后重试及数据库读取。已安装语言包并有论文译摘的独立预览可运行 `FS_LOCAL_BRIEFS_E2E=1 FS_E2E_BASE_URL=http://127.0.0.1:8034 npx playwright test e2e/local-briefs.spec.ts`，工作目录为 `frontend`。
 `tests/test_failure_recovery.py` 验证资格 / 冷却一致、每次手动仅一轮、并发领取、字段诊断及失败 usage，`tests/test_repository_tracking.py` 验证千条冷却前置过滤、固定仓库首次失败 / 别名、取消后的诊断保留、跨重启共享额度隔离、普通项目可见性及真实快照不变。
 `FailureRecovery.test.tsx` 与 `failure-recovery.spec.ts` 检查字段诊断、已报告的零词元、单次重试、冷却按钮和仓库状态；桌面宽度为 1024 / 1440 / 1920px，不调用真实模型或 GitHub。
 `chinese-summaries.spec.ts` 使用浏览器夹具验证三个桌面宽度、持久化摘要显示和配置操作，不调用真实模型或写入实际策略。

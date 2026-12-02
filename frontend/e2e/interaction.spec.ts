@@ -7,7 +7,7 @@ import {
 } from "./interaction-fixtures";
 
 for (const width of desktopWidths) {
-  test(`shell, wrapped tabs and reader focus at ${width}px`, async ({
+  test(`shell, category rail and reader focus at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 950 });
@@ -35,6 +35,8 @@ for (const width of desktopWidths) {
     await expect(
       page.getByRole("button", { name: "展开侧栏", exact: true }),
     ).toHaveAttribute("aria-expanded", "false");
+    const tabs = page.getByRole("tablist", { name: "资讯内容分类" });
+    await expect(tabs).toHaveAttribute("aria-orientation", "horizontal");
     await page
       .getByRole("navigation", { name: "主导航" })
       .getByRole("link", { name: "运行任务", exact: true })
@@ -55,28 +57,16 @@ for (const width of desktopWidths) {
     await page.getByRole("heading", { level: 1 }).click();
     await page.keyboard.press("Control+b");
     expect((await sidebar.boundingBox())!.width).toBe(232);
-    // Force the existing wrapping layout to exercise both axes at every width.
-    await page.locator(".section-tabs").evaluate((element) => {
-      (element as HTMLElement).style.maxWidth = "320px";
-    });
-    const tabs = page.getByRole("tablist", { name: "资讯内容分类" });
-    await tabs.getByRole("tab", { name: "数据集" }).click();
+    await expect(tabs).toHaveAttribute("aria-orientation", "vertical");
+    await expect(sidebar.getByRole("tablist")).toHaveCount(1);
+    await tabs.getByRole("tab", { name: "工具" }).focus();
+    await page.keyboard.press("ArrowDown");
     await expect(tabs.getByRole("tab", { name: "数据集" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    await expect
-      .poll(async () => {
-        const selected = await tabs
-          .getByRole("tab", { name: "数据集" })
-          .boundingBox();
-        const indicator = await tabs.locator(".tab-indicator").boundingBox();
-        return (
-          Math.abs(indicator!.y - (selected!.y + selected!.height - 2)) +
-          Math.abs(indicator!.x - selected!.x)
-        );
-      })
-      .toBeLessThan(3);
+    await expect(tabs.getByRole("tab", { name: "数据集" })).toBeFocused();
+    await expect(page).toHaveURL(/content_type=datasets/);
     expect(await pageMotions(page)).toHaveLength(0);
     await page.evaluate(() => window.scrollTo(0, 500));
     await expect(page.locator(".topbar")).toHaveClass(/is-scrolled/);
@@ -92,8 +82,8 @@ for (const width of desktopWidths) {
     await opener.click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByText("来源证据", { exact: true })).toBeVisible();
-    expect((await dialog.boundingBox())!.width).toBeGreaterThanOrEqual(479.99);
-    expect((await dialog.boundingBox())!.width).toBeLessThanOrEqual(600.01);
+    expect((await dialog.boundingBox())!.width).toBeGreaterThanOrEqual(519.99);
+    expect((await dialog.boundingBox())!.width).toBeLessThanOrEqual(720.01);
     expect((await page.locator(".page-content").boundingBox())!.width).toBe(
       listWidth,
     );

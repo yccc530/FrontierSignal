@@ -253,7 +253,7 @@ test("fixture: numeric recommendation options are optional settings rather than 
   page,
 }) => {
   const { writes, policyReads } = await fixtures(page, makeDashboard());
-  await page.goto("/#/");
+  await page.goto("/#/?view=curated");
   await expect(
     page.getByRole("heading", { name: "精选推荐", exact: true }),
   ).toBeVisible();
@@ -296,7 +296,7 @@ test("fixture: recommendation tabs preserve topic, history, keyboard focus and p
     makeRecommendation("unseen-paper"),
   ];
   const { writes } = await fixtures(page, data);
-  await page.goto("/#/?topic=llm");
+  await page.goto("/#/?view=curated&topic=llm");
   const cards = page.locator(".featured-list > [data-article-id]");
   await expect(cards).toHaveCount(3);
   expect(
@@ -362,7 +362,7 @@ test("fixture: a project-only featured view shows real candidates rather than a 
     page,
     makeDashboard({ emerging_projects: [makeProject("only-project")] }),
   );
-  await page.goto("/#/");
+  await page.goto("/#/?view=curated");
   await expect(page.getByTestId("project-item")).toContainText(
     "fixture/only-project",
   );

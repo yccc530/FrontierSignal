@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     llm_max_retries: int = Field(2, ge=0, le=5)
     llm_batch_size: int = Field(5, ge=1, le=30)
     llm_json_mode: bool = False
+    local_brief_model: Path | None = PROJECT_ROOT / ".runtime" / "translation" / "en-zh-1.9"
     prefilter_keywords: list[str] = []
     embedding_model: str = ""
     semantic_threshold: float = Field(0.94, ge=0.8, le=1)

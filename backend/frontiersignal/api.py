@@ -11,7 +11,7 @@ from .chinese_summaries import summary_retry_state
 from .collectors import COLLECTORS
 from .models import AnalysisAttempt, Article, ArticleLink, RawRecord, Source, TaskRun
 from .publishers import PUBLISHERS
-from .queries import article_query, article_timestamp, article_topic
+from .queries import article_timestamp, filtered_articles
 from .read_models import article_list_columns, projected_article
 from .schemas import (
     ArticleListOut,
@@ -176,6 +176,10 @@ async def articles(
     publisher: str | None = None,
     after: datetime | None = None,
     before: datetime | None = None,
+    days: int | None = Query(None, ge=1, le=365),
+    has_summary: bool | None = None,
+    summary_scope: Literal["record"] | None = None,
+    personal: str = Query("", max_length=200),
     view: Literal["full", "list"] = "full",
 ):
     after = after.replace(tzinfo=UTC) if after and after.tzinfo is None else after
@@ -187,51 +191,26 @@ async def articles(
     if publisher and publisher not in PUBLISHERS:
         raise HTTPException(422, "未知发布团队")
     async with request.app.state.db.sessions() as session:
-        query = article_query(
-            q,
-            source,
-            category,
-            favorite,
-            read,
-            status,
-            after,
-            before,
+        query = filtered_articles(
             request.app.state.db.engine.dialect.name,
+            q=q,
+            source=source,
+            category=category,
+            favorite=favorite,
+            read=read,
+            status=status,
+            after=after,
+            before=before,
+            technical=technical,
+            days=days,
+            has_summary=has_summary,
+            summary_scope=summary_scope,
+            personal=personal,
+            topic=topic,
+            content_type=content_type,
+            publisher=publisher,
+            sort=sort,
         )
-        if technical is not None:
-            query = query.where(Article.technical_eligible.is_(technical))
-        if topic:
-            query = query.where(article_topic(topic))
-        if content_type == "models":
-            query = query.where(Article.metrics["kind"].as_string().in_(["model", "model_release"]))
-        elif content_type in {"tools", "projects", "workflows"}:
-            types = {
-                "tools": ["tool", "plugin", "framework", "client", "application"],
-                "projects": ["project"],
-                "workflows": ["workflow"],
-            }[content_type]
-            query = query.where(Article.metrics["resource"]["type"].as_string().in_(types))
-        elif content_type == "papers":
-            query = query.where(Article.source.has(kind="arxiv"))
-        elif content_type == "datasets":
-            query = query.where(Article.metrics["kind"].as_string() == "dataset")
-        if publisher:
-            query = query.where(
-                func.coalesce(
-                    Article.metrics["model"]["publisher_id"].as_string(),
-                    Article.metrics["publisher_id"].as_string(),
-                    select(Source.config["publisher_id"].as_string())
-                    .where(Source.id == Article.source_id)
-                    .scalar_subquery(),
-                )
-                == publisher
-            )
-        if sort == "citations":
-            query = query.where(Article.source.has(kind="arxiv"))
-        elif sort in {"downloads", "likes"}:
-            query = query.where(Article.source.has(Source.kind.in_(["hf_models", "hf_datasets"])))
-        elif sort in {"points", "comments"}:
-            query = query.where(Article.source.has(kind="hackernews"))
         total = await session.scalar(
             select(func.count()).select_from(query.with_only_columns(Article.id).subquery())
         )

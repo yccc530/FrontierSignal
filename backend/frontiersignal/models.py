@@ -99,6 +99,7 @@ class Article(Base):
     is_favorite: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     title_zh: Mapped[str | None] = mapped_column(Text)
     summary_zh: Mapped[str | None] = mapped_column(Text)
+    local_brief: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     category: Mapped[str | None] = mapped_column(String(80), index=True)
     tags: Mapped[list | None] = mapped_column(JSON)
     score: Mapped[int | None] = mapped_column(Integer, index=True)
@@ -259,6 +260,131 @@ class WorkbenchState(Base):
     __tablename__ = "workbench_state"
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     value: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class SavedView(Base):
+    __tablename__ = "research_views"
+    __table_args__ = (UniqueConstraint("scope", "name", name="uq_research_view_name"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    scope: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(80))
+    filters: Mapped[dict] = mapped_column(JSON)
+
+
+class Collection(Base):
+    __tablename__ = "research_collections"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
+class CollectionItem(Base):
+    __tablename__ = "research_collection_items"
+    collection_id: Mapped[str] = mapped_column(
+        ForeignKey("research_collections.id"), primary_key=True
+    )
+    article_id: Mapped[str] = mapped_column(ForeignKey("articles.id"), primary_key=True, index=True)
+    added_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
+class Annotation(Base):
+    __tablename__ = "research_annotations"
+    article_id: Mapped[str] = mapped_column(ForeignKey("articles.id"), primary_key=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
+class PersonalTag(Base):
+    __tablename__ = "research_tags"
+    article_id: Mapped[str] = mapped_column(ForeignKey("articles.id"), primary_key=True)
+    label: Mapped[str] = mapped_column(String(40), primary_key=True)
+
+
+class ResearchReport(Base):
+    __tablename__ = "research_reports"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    collection_id: Mapped[str | None] = mapped_column(
+        ForeignKey("research_collections.id"), index=True
+    )
+    question: Mapped[str] = mapped_column(String(500))
+    focus: Mapped[str] = mapped_column(String(200))
+    mode: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    step: Mapped[str] = mapped_column(String(80), default="输入已固定")
+    inputs: Mapped[list] = mapped_column(JSON)
+    markdown: Mapped[str] = mapped_column(Text, default="")
+    error: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
+class ViewWatch(Base):
+    __tablename__ = "research_watches"
+    view_id: Mapped[str] = mapped_column(
+        ForeignKey("research_views.id", ondelete="CASCADE"), primary_key=True
+    )
+    timezone: Mapped[str] = mapped_column(String(80))
+    baseline: Mapped[dict] = mapped_column(JSON)
+    checked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
+class InboxEvent(Base):
+    __tablename__ = "research_inbox"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    article_id: Mapped[str] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)
+    views: Mapped[dict] = mapped_column(JSON)
+    details: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
+class EvidenceEdition(Base):
+    __tablename__ = "research_editions"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    article_id: Mapped[str] = mapped_column(ForeignKey("articles.id"), index=True)
+    reading_revision: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
+class ResearchClip(Base):
+    __tablename__ = "research_clips"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    collection_id: Mapped[str] = mapped_column(
+        ForeignKey("research_collections.id", ondelete="CASCADE"), index=True
+    )
+    edition_id: Mapped[str] = mapped_column(ForeignKey("research_editions.id"))
+    start: Mapped[int] = mapped_column(Integer)
+    end: Mapped[int] = mapped_column(Integer)
+    quote: Mapped[str] = mapped_column(Text)
+    stance: Mapped[str] = mapped_column(String(16))
+    note: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
+class ReportReview(Base):
+    __tablename__ = "research_report_reviews"
+    report_id: Mapped[str] = mapped_column(
+        ForeignKey("research_reports.id", ondelete="CASCADE"), primary_key=True
+    )
+    candidates: Mapped[list] = mapped_column(JSON)
+    chosen: Mapped[list] = mapped_column(JSON)
+    generation: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class ReportRevision(Base):
+    __tablename__ = "research_report_revisions"
+    report_id: Mapped[str] = mapped_column(
+        ForeignKey("research_reports.id", ondelete="CASCADE"), primary_key=True
+    )
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    inputs: Mapped[list] = mapped_column(JSON)
+    markdown: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
 
 
 class RecommendationView(Base):

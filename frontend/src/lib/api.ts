@@ -14,6 +14,24 @@ export type Source = {
   discovery_topics?: string[];
   discovery_scope_customized?: boolean;
 };
+export type BriefKind =
+  | "translation"
+  | "facts"
+  | "release"
+  | "dataset"
+  | "source"
+  | "title"
+  | "record"
+  | "linked"
+  | "comment"
+  | "unavailable";
+export type LocalBrief = {
+  kind: BriefKind;
+  text: string | null;
+  passages?: string[];
+  engine?: string | null;
+  reason?: "translation" | "source" | null;
+};
 export type Article = {
   id: string;
   source_id: string;
@@ -30,6 +48,7 @@ export type Article = {
   is_favorite: boolean;
   title_zh: string | null;
   summary_zh: string | null;
+  local_brief?: LocalBrief | null;
   category: string | null;
   tags: string[] | null;
   score: number | null;
@@ -90,6 +109,7 @@ export type ArticleList = Pick<
   | "title"
   | "title_zh"
   | "summary_zh"
+  | "local_brief"
   | "original_url"
   | "author"
   | "published_at"
@@ -156,6 +176,12 @@ export type LLMConfig = {
   embedding_model: string;
 };
 export type SummaryCoverage = {
+  local?: Record<BriefKind | "pending" | "analysis", number> & {
+    ready?: number;
+    installed: boolean;
+    busy: boolean;
+    error: string | null;
+  };
   policy: { all_content: boolean };
   automatic: boolean;
   batch_size: number;
@@ -434,6 +460,7 @@ export type Project = {
   name: string;
   description: string | null;
   summary_zh: string | null;
+  local_brief?: LocalBrief | null;
   analysis_status?: string;
   analysis_error?: string | null;
   url: string;

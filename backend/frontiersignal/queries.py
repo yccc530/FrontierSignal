@@ -1,9 +1,22 @@
 import re
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import DateTime, Text, case, cast, func, literal, or_, select
 
-from .models import Article, Source, UTCDateTime
+from .models import Annotation, Article, PersonalTag, Source, UTCDateTime
+
+
+def personal_match(value):
+    return or_(
+        Article.id.in_(
+            select(Annotation.article_id).where(Annotation.note.icontains(value, autoescape=True))
+        ),
+        Article.id.in_(
+            select(PersonalTag.article_id).where(
+                PersonalTag.label.icontains(value, autoescape=True)
+            )
+        ),
+    )
 
 
 def article_timestamp():
@@ -96,8 +109,11 @@ def article_query(
             and not re.search(r"[\u3400-\u9fff]", query)
         ):
             statement = statement.where(
-                func.to_tsvector("simple", document).bool_op("@@")(
-                    func.websearch_to_tsquery("simple", query)
+                or_(
+                    Article.title.icontains(query, autoescape=True),
+                    func.to_tsvector("simple", document).bool_op("@@")(
+                        func.websearch_to_tsquery("simple", query)
+                    ),
                 )
             )
         else:
@@ -108,6 +124,72 @@ def article_query(
                     Article.title_zh.ilike(f"%{escaped}%", escape="\\"),
                     Article.body.ilike(f"%{escaped}%", escape="\\"),
                     Article.summary_zh.ilike(f"%{escaped}%", escape="\\"),
+                    Article.local_brief["text"].as_string().ilike(f"%{escaped}%", escape="\\"),
                 )
             )
     return statement
+
+
+def filtered_articles(
+    dialect,
+    *,
+    technical=None,
+    days=None,
+    has_summary=None,
+    summary_scope=None,
+    personal="",
+    topic=None,
+    content_type=None,
+    publisher=None,
+    sort=None,
+    **base,
+):
+    query = article_query(dialect=dialect, **base)
+    if summary_scope == "record":
+        query = query.where(
+            Article.local_brief["kind"].as_string() == "record",
+            Article.summary_zh == Article.local_brief["text"].as_string(),
+        )
+    if technical is not None:
+        query = query.where(Article.technical_eligible.is_(technical))
+    if days is not None:
+        query = query.where(article_timestamp() >= datetime.now(UTC) - timedelta(days=days))
+    if has_summary is not None:
+        query = query.where((func.trim(func.coalesce(Article.summary_zh, "")) != "") == has_summary)
+    if personal.strip():
+        query = query.where(personal_match(personal.strip()))
+    if topic:
+        query = query.where(article_topic(topic))
+    resources = {
+        "tools": ["tool", "plugin", "framework", "client", "application"],
+        "projects": ["project"],
+        "workflows": ["workflow"],
+    }
+    if content_type == "models":
+        query = query.where(Article.metrics["kind"].as_string().in_(["model", "model_release"]))
+    elif content_type in resources:
+        query = query.where(
+            Article.metrics["resource"]["type"].as_string().in_(resources[content_type])
+        )
+    elif content_type == "papers":
+        query = query.where(Article.source.has(kind="arxiv"))
+    elif content_type == "datasets":
+        query = query.where(Article.metrics["kind"].as_string() == "dataset")
+    if publisher:
+        query = query.where(
+            func.coalesce(
+                Article.metrics["model"]["publisher_id"].as_string(),
+                Article.metrics["publisher_id"].as_string(),
+                select(Source.config["publisher_id"].as_string())
+                .where(Source.id == Article.source_id)
+                .scalar_subquery(),
+            )
+            == publisher
+        )
+    if sort == "citations":
+        query = query.where(Article.source.has(kind="arxiv"))
+    elif sort in {"downloads", "likes"}:
+        query = query.where(Article.source.has(Source.kind.in_(["hf_models", "hf_datasets"])))
+    elif sort in {"points", "comments"}:
+        query = query.where(Article.source.has(kind="hackernews"))
+    return query

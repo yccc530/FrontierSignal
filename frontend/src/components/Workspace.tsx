@@ -1,6 +1,14 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { NavLink, useLocation } from "react-router-dom";
-import { Database, ArrowLeft, ArrowRight, Radio, Search } from "lucide-react";
+import { Link, NavLink, useLocation } from "react-router-dom";
+import {
+  Inbox,
+  FolderGit2,
+  ListPlus,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Radio,
+  Search,
+} from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useStats } from "../lib/hooks";
@@ -15,6 +23,9 @@ import { navigation, shortcutLabel } from "../lib/navigation";
 import { useRouteEffects } from "../lib/routeEffects";
 import { OverlayContext } from "../lib/overlayContext";
 import { IconButton } from "./common";
+import ReadingDirectory from "./ReadingDirectory";
+import { CategorySlot } from "../lib/readingDirectory";
+import { catalogBoard, isCatalogSection, sectionNames } from "../lib/catalog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 export default function Workspace({ children }: { children: ReactNode }) {
@@ -30,10 +41,19 @@ export default function Workspace({ children }: { children: ReactNode }) {
     return typeof saved === "boolean" ? saved : innerWidth < 1280;
   });
   const [scrolled, setScrolled] = useState(false);
+  const [categorySlot, setCategorySlot] = useState<HTMLDivElement | null>(null);
   const sentinel = useRef<HTMLDivElement>(null),
     menu = useRef<HTMLElement>(null),
     content = useRef<HTMLDivElement>(null);
   const indicator = useIndicator(menu, location.pathname, true);
+  const sectionPath = "/" + (location.pathname.split("/")[1] || "");
+  const homeParams = new URLSearchParams(location.search);
+  const isCatalog =
+    location.pathname === "/" &&
+    !homeParams.has("tab") &&
+    !homeParams.has("panel") &&
+    homeParams.get("view") !== "curated";
+  const board = homeParams.get("board");
   useRouteEffects(content);
   const health = useQuery({
     queryKey: ["health"],
@@ -82,65 +102,143 @@ export default function Workspace({ children }: { children: ReactNode }) {
     return () => observer.disconnect();
   }, []);
   return (
-    <div className={`workspace ${collapsed ? "is-collapsed" : ""}`}>
-      <aside className="sidebar">
-        <NavLink
-          className="brand"
-          to="/"
-          aria-label="FrontierSignal AI 情报工作台"
-        >
-          <span className="brand-symbol">
-            <Radio size={23} />
-          </span>
-          <span className="brand-copy">
-            FrontierSignal<small>AI 情报工作台</small>
-          </span>
-        </NavLink>
-        <div className="sidebar-toggle">
-          <IconButton
-            label={collapsed ? "展开侧栏" : "折叠侧栏"}
-            aria-expanded={!collapsed}
-            aria-controls="workspace-navigation"
-            onClick={toggle}
-          >
-            {collapsed ? <ArrowRight size={18} /> : <ArrowLeft size={18} />}
-          </IconButton>
-        </div>
-        <div className="nav-caption">工作空间</div>
-        <nav id="workspace-navigation" aria-label="主导航" ref={menu}>
-          <span ref={indicator} className="nav-indicator" aria-hidden="true" />
-          {navigation.map((item) => (
-            <Tooltip key={item.to}>
-              <TooltipTrigger asChild>
-                <NavLink
-                  end
-                  to={item.to}
-                  aria-label={item.label}
-                  className={`nav-item ${location.pathname === item.to ? "active" : ""}`}
-                >
-                  <item.icon size={18} />
-                  <span className="nav-label">{item.label}</span>
-                  {item.to === "/feed" && (
-                    <span className="nav-count">
-                      {stats.data?.total ?? "—"}
-                    </span>
-                  )}
-                  {item.to === "/favorites" && (
-                    <span className="nav-count">
-                      {stats.data?.favorites ?? "—"}
-                    </span>
-                  )}
-                  {item.to === "/tasks" && !!stats.data?.active_tasks && (
-                    <span className="nav-count">{stats.data.active_tasks}</span>
-                  )}
-                </NavLink>
-              </TooltipTrigger>
-              {collapsed && (
-                <TooltipContent side="right">{item.label}</TooltipContent>
+    <div
+      className={`workspace reading-workspace ${collapsed ? "is-collapsed" : ""}`}
+    >
+      <div ref={sentinel} className="scroll-sentinel" aria-hidden="true" />
+      <header className={`topbar masthead ${scrolled ? "is-scrolled" : ""}`}>
+        <div className="masthead-brand">
+          <div className="sidebar-toggle">
+            <IconButton
+              label={collapsed ? "展开侧栏" : "折叠侧栏"}
+              aria-expanded={!collapsed}
+              aria-controls="workspace-sidebar"
+              onClick={toggle}
+            >
+              {collapsed ? (
+                <PanelLeftOpen size={19} />
+              ) : (
+                <PanelLeftClose size={19} />
               )}
-            </Tooltip>
-          ))}
-        </nav>
+            </IconButton>
+          </div>
+          <NavLink
+            className="brand"
+            to="/"
+            aria-label="FrontierSignal AI 情报工作台"
+          >
+            <span className="brand-symbol">
+              <Radio size={23} />
+            </span>
+            <span className="brand-copy">FrontierSignal</span>
+          </NavLink>
+        </div>
+        <div className="masthead-location">
+          <span>工作空间</span>
+          <span className="breadcrumb-separator">/</span>
+          <strong>
+            {isCatalog
+              ? isCatalogSection(board)
+                ? sectionNames[board]
+                : "技术动态"
+              : navigation.find((item) => item.to === sectionPath)?.label}
+          </strong>
+        </div>
+        <div className="topbar-actions">
+          <button
+            aria-label="快速查找"
+            aria-keyshortcuts="Control+K Meta+K"
+            className="command-trigger"
+            onClick={() => overlay?.command()}
+          >
+            <Search size={16} />
+            <span>快速查找</span>
+            <kbd>{shortcutLabel()} K</kbd>
+          </button>
+          <NavLink
+            className="icon-button masthead-inbox"
+            to="/?panel=inbox"
+            title="打开研究收件箱"
+            aria-label="打开研究收件箱"
+          >
+            <Inbox size={19} />
+          </NavLink>
+        </div>
+      </header>
+      <aside id="workspace-sidebar" className="sidebar">
+        <div className="sidebar-scroll">
+          <div className="nav-caption">工作空间</div>
+          <nav id="workspace-navigation" aria-label="主导航" ref={menu}>
+            <span
+              ref={indicator}
+              className="nav-indicator"
+              aria-hidden="true"
+            />
+            {navigation.map((item) => (
+              <Tooltip key={item.to}>
+                <TooltipTrigger asChild>
+                  <NavLink
+                    end={item.to === "/"}
+                    to={item.to}
+                    aria-label={item.label}
+                    className={`nav-item ${sectionPath === item.to ? "active" : ""}`}
+                  >
+                    <item.icon size={18} />
+                    <span className="nav-label">{item.label}</span>
+                    {item.to === "/feed" && (
+                      <span className="nav-count">
+                        {stats.data?.total ?? "—"}
+                      </span>
+                    )}
+                    {item.to === "/favorites" && (
+                      <span className="nav-count">
+                        {stats.data?.favorites ?? "—"}
+                      </span>
+                    )}
+                    {item.to === "/tasks" && !!stats.data?.active_tasks && (
+                      <span className="nav-count">
+                        {stats.data.active_tasks}
+                      </span>
+                    )}
+                  </NavLink>
+                </TooltipTrigger>
+                {collapsed && (
+                  <TooltipContent side="right">{item.label}</TooltipContent>
+                )}
+              </Tooltip>
+            ))}
+          </nav>
+          <nav className="project-directory" aria-label="项目目录">
+            <div className="nav-caption">项目目录</div>
+            {(
+              [
+                { board: "projects", icon: FolderGit2 },
+                { board: "new", icon: ListPlus },
+              ] as const
+            ).map(({ board: target, icon: Icon }) => (
+              <Link
+                key={target}
+                className="nav-item"
+                title={sectionNames[target]}
+                aria-label={sectionNames[target]}
+                aria-current={
+                  isCatalog && board === target ? "page" : undefined
+                }
+                to={{
+                  pathname: "/",
+                  search: catalogBoard(
+                    isCatalog ? homeParams : new URLSearchParams(),
+                    target,
+                  ).toString(),
+                }}
+              >
+                <Icon size={17} />
+                <span className="nav-label">{sectionNames[target]}</span>
+              </Link>
+            ))}
+          </nav>
+          {!collapsed && <ReadingDirectory slot={setCategorySlot} />}
+        </div>
         <div
           className="sidebar-bottom"
           aria-label={
@@ -165,33 +263,10 @@ export default function Workspace({ children }: { children: ReactNode }) {
         </div>
       </aside>
       <main className="main-area">
-        <div ref={sentinel} className="scroll-sentinel" aria-hidden="true" />
-        <header className={`topbar ${scrolled ? "is-scrolled" : ""}`}>
-          <span>
-            工作空间 <span className="breadcrumb-separator">/</span>{" "}
-            <strong>
-              {navigation.find((item) => item.to === location.pathname)?.label}
-            </strong>
-          </span>
-          <div className="topbar-actions">
-            <button
-              aria-label="快速查找"
-              aria-keyshortcuts="Control+K Meta+K"
-              className="command-trigger"
-              onClick={() => overlay?.command()}
-            >
-              <Search size={17} />
-              <span>快速查找</span>
-              <kbd>{shortcutLabel()} K</kbd>
-            </button>
-            <span className="local-label">
-              <Database size={16} />
-              本地工作台
-            </span>
-          </div>
-        </header>
         <div className="page-content" ref={content}>
-          {children}
+          <CategorySlot.Provider value={categorySlot}>
+            {children}
+          </CategorySlot.Provider>
         </div>
       </main>
     </div>

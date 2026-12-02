@@ -13,12 +13,18 @@ export default function ChineseSummaries() {
     queryFn: ({ signal }) =>
       api<SummaryCoverage>("/chinese-summaries", { signal }),
     refetchInterval: (query) =>
-      visible ? (query.state.data?.processing ? 5000 : 30000) : false,
+      visible
+        ? query.state.data?.processing || query.state.data?.local?.busy
+          ? 5000
+          : 30000
+        : false,
     refetchOnWindowFocus: "always",
   });
   const save = useAction("PATCH");
   const retry = useAction<{ queued: number }>();
+  const prepare = useAction();
   const data = query.data;
+  const local = data?.local;
   return (
     <section className="settings-section" aria-label="中文摘要">
       <div className="section-label">
@@ -26,14 +32,96 @@ export default function ChineseSummaries() {
         <span>
           {data
             ? data.automatic
-              ? "后台自动处理"
-              : "自动处理未启用"
+              ? "模型分析已启用"
+              : "模型自动处理未启用"
             : "正在读取进度"}
         </span>
       </div>
-      <ErrorNotice error={query.error || save.error || retry.error} />
+      <ErrorNotice
+        error={query.error || save.error || retry.error || prepare.error}
+      />
       {data && (
         <>
+          {local && (
+            <section aria-label="本地中文预读">
+              <div className="section-label">
+                全库中文摘要
+                {local.ready != null &&
+                  ` · ${local.ready.toLocaleString()} / ${data.total.toLocaleString()}`}
+                <span>
+                  {local.error
+                    ? "处理失败"
+                    : !local.installed
+                      ? "语言包未安装"
+                      : local.busy
+                        ? "正在准备"
+                        : local.pending
+                          ? "等待处理"
+                          : "本轮已完成"}
+                </span>
+              </div>
+              <dl className="summary-counts" aria-label="资料阅读覆盖">
+                {(
+                  [
+                    ["已有模型摘要", local.analysis],
+                    ["正文译摘与摘录", local.translation + local.source],
+                    [
+                      "同链接资料与讨论",
+                      (local.linked ?? 0) + (local.comment ?? 0),
+                    ],
+                    [
+                      "来源声明与版本",
+                      local.facts + local.dataset + local.release,
+                    ],
+                    ["条目摘要（仅来源记录）", local.record ?? 0],
+                    ...(local.title
+                      ? [["标题预读", local.title] as const]
+                      : []),
+                    ["待准备", local.pending],
+                    ["缺少可用译摘", local.unavailable],
+                  ] as const
+                ).map(([name, value]) => (
+                  <div key={name}>
+                    <dt>{name}</dt>
+                    <dd>{value.toLocaleString()}</dd>
+                  </div>
+                ))}
+              </dl>
+              {Boolean(local.record) && (
+                <a
+                  className="text-button"
+                  href="#/feed?summary_scope=record&technical=all"
+                >
+                  查看仅有条目摘要的资料
+                </a>
+              )}
+              {local.error && (
+                <p role="alert" className="inline-error">
+                  {local.error}
+                </p>
+              )}
+              {!local.installed ? (
+                <p className="muted">
+                  安装语言包{" "}
+                  <code>uv run python scripts/install_translation.py</code>
+                </p>
+              ) : (
+                (local.pending > 0 || local.error) && (
+                  <button
+                    className="secondary-button"
+                    disabled={local.busy || prepare.isPending}
+                    onClick={() =>
+                      prepare.mutate({ path: "/chinese-summaries/prepare" })
+                    }
+                  >
+                    <RefreshCw size={14} />
+                    立即准备本地预读
+                  </button>
+                )
+              )}
+              {prepare.isSuccess && <p role="status">已唤醒本地预读队列</p>}
+            </section>
+          )}
           <div className="switch-line">
             <label htmlFor="all-chinese-summaries">全部资讯生成中文摘要</label>
             <Switch
@@ -49,7 +137,7 @@ export default function ChineseSummaries() {
             />
           </div>
           <p className="muted">
-            包含历史补采和已筛除内容，使用已配置模型并产生调用用量。
+            以下为模型分析进度。全量分析包含历史补采和已筛除内容，使用已配置模型并产生调用用量。
           </p>
           <dl className="summary-counts" aria-label="中文摘要处理进度">
             {(

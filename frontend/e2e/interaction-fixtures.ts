@@ -100,6 +100,11 @@ export async function interactionFixture(page: Page) {
     }
     if (path === "/recommendations/seen")
       return route.fulfill({ json: { recorded: 1 } });
+    if (
+      method === "POST" &&
+      /^\/research\/materials\/[^/]+\/edition$/.test(path)
+    )
+      return route.fulfill({ json: { id: `edition-${path.split("/")[3]}` } });
     if (method === "POST" && ["/collect", "/analyze"].includes(path)) {
       const task: TaskRun = {
         id: `task-${tasks.length}`,
@@ -191,6 +196,9 @@ export async function interactionFixture(page: Page) {
       "/categories": [],
       "/publishers": [],
       "/topics": dashboard.topics,
+      "/research/views": [],
+      "/research/watches": [],
+      "/research/collections": [],
       "/settings": {
         llm_configured: true,
         llm_key_configured: false,

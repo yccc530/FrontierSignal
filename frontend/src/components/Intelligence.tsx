@@ -105,12 +105,14 @@ export function ProjectItem({
   onOpen,
   onHistory,
   infrastructureView = false,
+  pick,
 }: {
   project: Project;
   topics: Topic[];
   onOpen: (id: string) => void;
   onHistory: (project: Project) => void;
   infrastructureView?: boolean;
+  pick?: React.ReactNode;
 }) {
   const patch = useArticlePatch();
   const { momentum } = project;
@@ -128,6 +130,7 @@ export function ProjectItem({
       data-momentum={momentum.status}
     >
       <div className="project-heading">
+        {pick}
         <span className="source-mark source-github">GH</span>
         <button
           className="project-name"
@@ -188,6 +191,7 @@ export function ProjectItem({
           project.summary_zh,
           project.analysis_status,
           project.analysis_error,
+          project.local_brief,
         )}
       </p>
       <div className="technical-tags">

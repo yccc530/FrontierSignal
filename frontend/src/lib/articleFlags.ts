@@ -5,6 +5,8 @@ import {
   useQuery,
   useQueryClient,
   type Query,
+  type QueryClient,
+  type InfiniteData,
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import {
@@ -21,6 +23,8 @@ type Flags = Partial<Omit<ArticleFlags, "id">>;
 type Change = { path: string; body: Flags };
 type FlagItem = ArticleFlags & { article_id?: string };
 type FlagData =
+  | InfiniteData<ArticleListPage>
+  | import("./catalog").CatalogPage
   | ArticleDetail
   | ArticleState
   | ArticleListPage
@@ -29,6 +33,8 @@ type FlagData =
 const mutationKey = ["article-flags"];
 const roots = [
   "articles",
+  "reading-stream",
+  "catalog",
   "projects",
   "recommendations",
   "article",
@@ -39,6 +45,14 @@ const articleId = (change: Change) => change.path.split("/")[2];
 function updateFlags<T extends FlagData>(data: T, id: string, flags: Flags): T {
   const item = <V extends FlagItem>(value: V): V =>
     (value.article_id || value.id) === id ? { ...value, ...flags } : value;
+  if ("pages" in data)
+    return {
+      ...data,
+      pages: data.pages.map((page) => ({
+        ...page,
+        items: page.items.map(item),
+      })),
+    };
   if ("sections" in data)
     return {
       ...data,
@@ -57,7 +71,12 @@ function updateFlags<T extends FlagData>(data: T, id: string, flags: Flags): T {
 }
 
 function affectedList(query: Query, flags: Flags) {
-  if (query.queryKey[0] !== "articles") return false;
+  if (
+    !["articles", "reading-stream", "projects"].includes(
+      String(query.queryKey[0]),
+    )
+  )
+    return false;
   const params = new URLSearchParams(String(query.queryKey[1]));
   return (
     (flags.is_read !== undefined && params.has("read")) ||
@@ -65,11 +84,38 @@ function affectedList(query: Query, flags: Flags) {
   );
 }
 
-function usePendingFlags() {
+export function usePendingFlags() {
   return useMutationState({
     filters: { mutationKey, status: "pending", exact: true },
     select: (mutation) => mutation.state.variables as Change,
   });
+}
+
+export async function confirmBatchFlags(
+  client: QueryClient,
+  ids: string[],
+  flags: Flags,
+) {
+  const matches = (query: Query) =>
+    roots.includes(String(query.queryKey[0])) &&
+    (!["article", "article-state"].includes(String(query.queryKey[0])) ||
+      ids.includes(String(query.queryKey[1])));
+  await client.cancelQueries({
+    predicate: (q) => matches(q) && q.queryKey[0] !== "article",
+  });
+  client.setQueriesData<FlagData>(
+    { predicate: matches },
+    (data) => data && ids.reduce((d, id) => updateFlags(d, id, flags), data),
+  );
+  await Promise.all([
+    client.invalidateQueries({ queryKey: ["stats"] }),
+    client.invalidateQueries({ predicate: (q) => affectedList(q, flags) }),
+    client.refetchQueries({
+      type: "active",
+      predicate: (q) =>
+        matches(q) && q.queryKey[0] !== "article" && q.state.data === undefined,
+    }),
+  ]);
 }
 
 // Pending overlays never enter the confirmed cache, so rollback cannot erase
@@ -79,7 +125,7 @@ export function useFlaggedQuery<T extends FlagData>(
 ) {
   const pending = usePendingFlags();
   return useQuery({
-    placeholderData: ["articles", "projects", "recommendations"].includes(
+    placeholderData: ["articles", "projects", "recommendations", "catalog"].includes(
       String(options.queryKey[0]),
     )
       ? keepPreviousData
@@ -133,32 +179,7 @@ export function useArticlePatch() {
       const flags: Flags = {};
       for (const key of ["is_read", "is_favorite"] as const)
         if (change.body[key] !== undefined) flags[key] = result[key];
-      const matching = (query: Query) =>
-        roots.includes(String(query.queryKey[0])) &&
-        (!["article", "article-state"].includes(String(query.queryKey[0])) ||
-          query.queryKey[1] === id);
-      // A response already in flight must not undo a confirmed flag change.
-      await client.cancelQueries({
-        predicate: (query) =>
-          matching(query) && query.queryKey[0] !== "article",
-      });
-      client.setQueriesData<FlagData>({ predicate: matching }, (data) =>
-        data ? updateFlags(data, id, flags) : data,
-      );
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ["stats"] }),
-        client.invalidateQueries({
-          predicate: (query) => affectedList(query, flags),
-        }),
-        // Restart only initial reads that were canceled before receiving data.
-        client.refetchQueries({
-          type: "active",
-          predicate: (query) =>
-            matching(query) &&
-            query.queryKey[0] !== "article" &&
-            query.state.data === undefined,
-        }),
-      ]);
+      await confirmBatchFlags(client, [id], flags);
     },
   });
 }

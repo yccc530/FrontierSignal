@@ -122,7 +122,7 @@ test("real recommendations separate observed momentum from new project candidate
       (project: { momentum: { is_new: boolean } }) => project.momentum.is_new,
     ),
   ).toBe(true);
-  await page.goto("/");
+  await page.goto("/#/?view=curated");
   await expect(
     page.getByRole("heading", { name: "技术推荐", exact: true }),
   ).toBeVisible();
@@ -331,7 +331,7 @@ test("research interests survive reload and retired platforms disappear", async 
   const original = (await (await request.get("/api/settings")).json())
     .interest_topics;
   try {
-    await page.goto("/");
+    await page.goto("/#/?view=curated");
     await page.getByText("研究偏好", { exact: true }).click();
     const selected = page.getByRole("checkbox", {
       name: "推理优化",

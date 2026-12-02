@@ -12,6 +12,7 @@ export function useRouteEffects(content: RefObject<HTMLDivElement | null>) {
   const positions = useRef(new Map<string, number>());
   const first = useRef(true);
   const focusPath = useRef(location.pathname);
+  const lastList = useRef("");
   useEffect(() => {
     const original = history.scrollRestoration;
     history.scrollRestoration = "manual";
@@ -57,13 +58,26 @@ export function useRouteEffects(content: RefObject<HTMLDivElement | null>) {
     currentKey.current = location.key;
     const changed = focusPath.current !== location.pathname;
     focusPath.current = location.pathname;
+    const filters = new URLSearchParams(location.search);
+    filters.delete("sel");
+    filters.delete("saved");
+    filters.sort();
+    const list = ["/", "/feed", "/favorites", "/projects"].includes(
+      location.pathname,
+    )
+      ? `${location.pathname}?${filters}`
+      : "";
+    const changedFilters = !!list && list !== lastList.current;
+    lastList.current = list;
+    if (type === "REPLACE" && !changed && !changedFilters)
+      positions.current.set(location.key, window.scrollY);
     let focused = first.current || !changed;
     let restored = first.current;
     first.current = false;
     const target =
       type === "POP"
         ? positions.current.get(location.key) || 0
-        : changed
+        : changed || changedFilters
           ? 0
           : window.scrollY;
     let frame = 0,
@@ -132,5 +146,5 @@ export function useRouteEffects(content: RefObject<HTMLDivElement | null>) {
       for (const event of ["wheel", "pointerdown", "keydown"])
         window.removeEventListener(event, intent);
     };
-  }, [location.key, location.pathname, type, content]);
+  }, [location.key, location.pathname, location.search, type, content]);
 }

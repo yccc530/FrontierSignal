@@ -14,6 +14,7 @@ if (-not $SkipDatabase) {
 Invoke-Checked "uv" @("run", "python", "scripts/wait_db.py")
 Invoke-Checked "uv" @("run", "alembic", "upgrade", "head")
 Invoke-Checked "npm.cmd" @("--prefix", "frontend", "ci")
+Invoke-Checked "npm.cmd" @("--prefix", "report-worker", "ci", "--ignore-scripts")
 Invoke-Checked "npm.cmd" @("--prefix", "frontend", "run", "build")
 Write-Host "FrontierSignal: http://localhost:8000 (Ctrl+C to stop the web service)"
 Invoke-Checked "uv" @("run", "uvicorn", "frontiersignal.main:app", "--host", "127.0.0.1", "--port", "8000")

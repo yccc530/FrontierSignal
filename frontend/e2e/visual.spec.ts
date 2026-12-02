@@ -332,7 +332,7 @@ test("recommendations expose loading, empty and request failure states", async (
           },
     });
   });
-  await page.goto("/");
+  await page.goto("/#/?view=curated");
   try {
     await expect(
       page.getByRole("status").filter({ hasText: "正在读取技术推荐" }),

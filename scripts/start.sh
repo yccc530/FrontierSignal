@@ -16,6 +16,7 @@ fi
 uv run python scripts/wait_db.py
 uv run alembic upgrade head
 npm --prefix frontend ci
+npm --prefix report-worker ci --ignore-scripts
 npm --prefix frontend run build
 printf '%s\n' 'FrontierSignal: http://localhost:8000'
 exec uv run uvicorn frontiersignal.main:app --host 127.0.0.1 --port 8000
